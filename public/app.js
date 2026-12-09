@@ -3,7 +3,24 @@ const LOCAL_SHADE_KEY='shade_commons_community_spots_v1';
 const INDIA={center:[22.5937,78.9629],zoom:5};
 const map=L.map('map',{zoomControl:false,minZoom:3,maxZoom:19,preferCanvas:true}).setView(INDIA.center,INDIA.zoom);
 L.control.zoom({position:'bottomright'}).addTo(map);
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri &bull; &copy; OpenStreetMap contributors'}).addTo(map);
+
+const esriSatellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:17,attribution:'Tiles &copy; Esri &bull; &copy; OpenStreetMap contributors'});
+const esriLabels=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:17,opacity:0.92,interactive:false});
+const osmStreet=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{minZoom:18,maxZoom:19,attribution:'&copy; OpenStreetMap contributors &bull; Tiles &copy; Esri'});
+
+function syncBaseLayers(){
+  const z=map.getZoom();
+  if(z<=17){
+    if(map.hasLayer(osmStreet))map.removeLayer(osmStreet);
+    if(!map.hasLayer(esriSatellite))esriSatellite.addTo(map);
+    if(!map.hasLayer(esriLabels))esriLabels.addTo(map);
+  }else{
+    if(map.hasLayer(esriSatellite))map.removeLayer(esriSatellite);
+    if(map.hasLayer(esriLabels))map.removeLayer(esriLabels);
+    if(!map.hasLayer(osmStreet))osmStreet.addTo(map);
+  }
+}
+syncBaseLayers();
 
 const els={
   sidebar:document.getElementById('sidebar'),
@@ -182,6 +199,7 @@ async function scan(){
 }
 
 function scheduleScan(){clearTimeout(scanTimer);scanTimer=setTimeout(scan,700)}
+map.on('zoomend',syncBaseLayers);
 map.on('moveend zoomend',scheduleScan);
 document.getElementById('scanBtn').onclick=scan;
 
