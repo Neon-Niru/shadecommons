@@ -70,17 +70,7 @@
   --popup-text: #E6EEF2;
 
   --shadow-panel: 0 8px 28px rgba(0, 0, 0, .38);
-  --map-filter: brightness(78%) contrast(112%) saturate(118%);
-}
-
-:root {
-  --layer-trees: #3F9B62;
-  --layer-parks: #398FC2;
-  --layer-forests: #1F6B4A;
-  --layer-shelters: #D9A62E;
-  --layer-bus-shelters: #D87542;
-  --layer-walkways: #8177D8;
-  --layer-community: #36B6A4;
+  --map-filter: brightness(82%) contrast(110%) saturate(115%);
 }
 
 * {
@@ -159,7 +149,6 @@ body {
 .status-card,
 .filters,
 .nearby,
-.legend,
 .map-top,
 .data-panel,
 #retryBtn {
@@ -358,10 +347,50 @@ body {
   cursor: pointer;
 }
 
+.legend {
+  margin-top: 16px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--legend-bg);
+  border: 1px solid var(--legend-border);
+}
+
+.legend-title {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 1.5px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--text-primary);
+  margin: 5px 0;
+}
+
+.swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.legend-note {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 9px;
+  color: var(--text-secondary);
+}
+
 .footer {
   font-size: 9px;
   color: var(--text-muted);
-  margin-top: 16px;
+  margin-top: 14px;
   line-height: 1.5;
 }
 
@@ -544,13 +573,13 @@ main {
     position: static;
     width: 100%;
     height: auto;
-    max-height: 44dvh;
+    max-height: 46dvh;
     transform: none;
     border-right: 0;
     border-bottom: 1px solid var(--border-default);
   }
 
   main {
-    height: 56dvh;
+    height: 54dvh;
   }
 }
