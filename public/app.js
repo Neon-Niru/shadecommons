@@ -5,15 +5,8 @@ const map=L.map('map',{zoomControl:false,minZoom:3,maxZoom:19,preferCanvas:true}
 L.control.zoom({position:'bottomright'}).addTo(map);
 
 const esriSatellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:17,attribution:'Tiles &copy; Esri &bull; &copy; OpenStreetMap contributors'}).addTo(map);
-const esriLabels=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:17,opacity:0.9,interactive:false}).addTo(map);
-const osmStreet=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,opacity:0,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
-
-function syncBaseLayers(){
-  const isStreet=map.getZoom()>=18;
-  osmStreet.setOpacity(isStreet?1:0);
-  esriLabels.setOpacity(isStreet?0:0.9);
-}
-syncBaseLayers();
+const esriLabels=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:17,opacity:0.9,interactive:false}).addTo(map);
+const osmStreet=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{minZoom:18,maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
 
 const els={
   sidebar:document.getElementById('sidebar'),
@@ -220,7 +213,7 @@ async function scan(){
 }
 
 function scheduleScan(){clearTimeout(scanTimer);scanTimer=setTimeout(scan,700)}
-map.on('zoomend',()=>{syncBaseLayers();updateTintVisibility()});
+map.on('zoomend',updateTintVisibility);
 map.on('moveend zoomend',scheduleScan);
 document.getElementById('scanBtn').onclick=scan;
 
