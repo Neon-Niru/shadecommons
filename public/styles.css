@@ -70,7 +70,7 @@
   --popup-text: #E6EEF2;
 
   --shadow-panel: 0 8px 28px rgba(0, 0, 0, .38);
-  --map-filter: brightness(82%) contrast(110%) saturate(115%);
+  --map-filter: brightness(52%) contrast(116%) saturate(95%);
 }
 
 * {
@@ -418,6 +418,10 @@ main {
 .leaflet-tile-pane {
   filter: var(--map-filter);
   transition: filter 160ms ease;
+}
+
+[data-theme="dark"] .leaflet-tile-pane .leaflet-layer:nth-child(3) {
+  filter: invert(0.88) hue-rotate(180deg) brightness(0.72) contrast(1.18);
 }
 
 .toast {
