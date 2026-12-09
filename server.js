@@ -13,7 +13,7 @@ const cache=new Map(), recent=new Map(), CACHE_TTL=300000;
 
 const VALHALLA=[process.env.VALHALLA_URL,'https://valhalla1.openstreetmap.de/route','https://valhalla.openstreetmap.de/route'].filter(Boolean);
 const SUPABASE_URL=(process.env.SUPABASE_URL||'').replace(/\/$/,'');
-const SUPABASE_KEY=process.env.SUPABASE_ANON_KEY||'';
+const SUPABASE_KEY=process.env.SUPABASE_SERVICE_KEY||process.env.SUPABASE_ANON_KEY||'';
 
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8'};
 function send(res,status,body,type='application/json'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type'});if(Buffer.isBuffer(body))return res.end(body);res.end(typeof body==='string'?body:JSON.stringify(body))}
@@ -22,6 +22,14 @@ function getText(url,opts={},timeout=12000){return new Promise((resolve,reject)=
 function cleanBbox(q){const a=['south','west','north','east'].map(k=>Number(q.get(k)));if(a.some(Number.isNaN)||a[0]>=a[2]||a[1]>=a[3]||a[0]<-90||a[2]>90||a[1]<-180||a[3]>180)return null;if((a[2]-a[0])*(a[3]-a[1])>0.35)return null;return a}
 
 function hasSupabase(){return Boolean(SUPABASE_URL&&SUPABASE_KEY)}
+
+function supabaseHeaders(extra={}){
+  const h={apikey:SUPABASE_KEY,...extra};
+  if(SUPABASE_KEY.startsWith('eyJ')){
+    h.Authorization=`Bearer ${SUPABASE_KEY}`;
+  }
+  return h;
+}
 
 function formatCommunityRow(row){
   return {
@@ -50,11 +58,9 @@ async function fetchCommunitySpots(bbox=null){
   }
   const txt=await getText(u.toString(),{
     method:'GET',
-    headers:{
-      apikey:SUPABASE_KEY,
-      Authorization:`Bearer ${SUPABASE_KEY}`,
+    headers:supabaseHeaders({
       Accept:'application/json'
-    }
+    })
   },10000);
   const rows=JSON.parse(txt||'[]');
   if(!Array.isArray(rows))return [];
@@ -73,12 +79,10 @@ async function insertCommunitySpot({name,coverReason,lat,lon}){
   }];
   const txt=await getText(`${SUPABASE_URL}/rest/v1/community_spots`,{
     method:'POST',
-    headers:{
-      apikey:SUPABASE_KEY,
-      Authorization:`Bearer ${SUPABASE_KEY}`,
+    headers:supabaseHeaders({
       'Content-Type':'application/json',
       Prefer:'return=representation'
-    },
+    }),
     body:JSON.stringify(payload)
   },10000);
   const rows=JSON.parse(txt||'[]');
