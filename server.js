@@ -17,7 +17,49 @@ function send(res,status,body,type='application/json'){res.writeHead(status,{'Co
 function rate(key,ms){const n=Date.now(),l=recent.get(key)||0;if(n-l<ms)return false;recent.set(key,n);return true}
 function getText(url,opts={},timeout=12000){return new Promise((resolve,reject)=>{const u=new URL(url);const lib=u.protocol==='https:'?https:http;const req=lib.request(u,{method:opts.method||'GET',headers:opts.headers||{},timeout},r=>{let d='';r.setEncoding('utf8');r.on('data',c=>d+=c);r.on('end',()=>r.statusCode>=200&&r.statusCode<300?resolve(d):reject(new Error(`${r.statusCode} ${r.statusMessage||''}`)))});req.on('timeout',()=>req.destroy(new Error('timeout')));req.on('error',reject);if(opts.body)req.write(opts.body);req.end()})}
 function cleanBbox(q){const a=['south','west','north','east'].map(k=>Number(q.get(k)));if(a.some(Number.isNaN)||a[0]>=a[2]||a[1]>=a[3]||a[0]<-90||a[2]>90||a[1]<-180||a[3]>180)return null;if((a[2]-a[0])*(a[3]-a[1])>0.35)return null;return a}
-function overpassQuery(b){return `[out:json][timeout:22];(nwr["natural"="tree"](${b.join(',')});nwr["natural"="wood"](${b.join(',')});nwr["leisure"="park"](${b.join(',')});nwr["leisure"="garden"](${b.join(',')});nwr["landuse"="forest"](${b.join(',')});nwr["amenity"="shelter"](${b.join(',')});nwr["highway"="bus_stop"]["shelter"="yes"](${b.join(',')});nwr["highway"="footway"]["covered"="yes"](${b.join(',')});nwr["highway"="path"]["covered"="yes"](${b.join(',')}););out center tags;`}
+
+function overpassQuery(b){
+  const box=b.join(',');
+  return `[out:json][timeout:24];(
+    nwr["natural"="tree"](${box});
+    nwr["natural"~"^(wood|scrub)$"](${box});
+    nwr["landuse"~"^(forest|recreation_ground|meadow)$"](${box});
+    nwr["leisure"~"^(park|garden|nature_reserve)$"](${box});
+    nwr["amenity"="shelter"](${box});
+    nwr["building"="roof"](${box});
+    nwr["highway"="bus_stop"](${box});
+    nwr["public_transport"="platform"]["bus"="yes"](${box});
+    nwr["amenity"="bus_station"](${box});
+    nwr["tunnel"="building_passage"](${box});
+    nwr["covered"]["covered"!~"^(no|false|0)$"](${box});
+  );out center tags 500;`;
+}
+
+function classifyTags(t={}){
+  if(t.natural==='tree'){
+    return {category:'tree',hasCover:true,coverReason:'Tree canopy'};
+  }
+  if(t.natural==='wood'||t.natural==='scrub'||t.landuse==='forest'||t.landuse==='recreation_ground'||t.landuse==='meadow'||t.leisure==='nature_reserve'){
+    return {category:'green_area',hasCover:true,coverReason:'Green / wooded cover'};
+  }
+  if(t.leisure==='park'){
+    const cov=t.shelter==='yes'||(t.covered&&t.covered!=='no');
+    return {category:'park',hasCover:cov,coverReason:cov?'Shelter/cover noted in park':'Park polygon (cover not tagged)'};
+  }
+  if(t.leisure==='garden'){
+    const cov=t.shelter==='yes'||(t.covered&&t.covered!=='no');
+    return {category:'garden',hasCover:cov,coverReason:cov?'Shelter/cover noted in garden':'Garden polygon (cover not tagged)'};
+  }
+  if(t.amenity==='shelter'||t.building==='roof'){
+    return {category:'shelter',hasCover:true,coverReason:'Roof / shelter tagged'};
+  }
+  if(t.highway==='bus_stop'||t.public_transport==='platform'||t.amenity==='bus_station'){
+    const cov=t.shelter==='yes'||(t.covered&&t.covered!=='no');
+    return {category:'bus_shelter',hasCover:cov,coverReason:cov?'Shelter/cover tagged at stop':'Stop mapped (cover not tagged)'};
+  }
+  return {category:'covered_walkway',hasCover:true,coverReason:'Covered path / passage'};
+}
+
 async function overpass(q){let last;for(const endpoint of OVERPASS){try{const body='data='+encodeURIComponent(q);const txt=await getText(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','User-Agent':APP_NAME,'Referer':'http://localhost:'+PORT+'/'},body},26000);return {data:JSON.parse(txt),endpoint}}catch(e){last=e}}throw last||new Error('No Overpass endpoint available')}
 async function route(req,res){const u=new URL(req.url,'http://localhost');if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,OPTIONS','Access-Control-Allow-Headers':'Content-Type'});return res.end()}
 if(u.pathname==='/api/health')return send(res,200,{ok:true,project:'Shade Commons India',overpassCount:OVERPASS.length,time:new Date().toISOString()});
@@ -40,7 +82,7 @@ if(u.pathname==='/api/route' && req.method==='POST'){
 
 if(u.pathname==='/api/shade'){
  const b=cleanBbox(u.searchParams);if(!b)return send(res,400,{ok:false,error:'Invalid or oversized map area. Zoom in slightly and retry.'});const key=b.map(x=>x.toFixed(4)).join(',');const c=cache.get(key);if(c&&c.expires>Date.now())return send(res,200,{...c.value,cached:true});if(!rate('shade:'+key,1200))return send(res,429,{ok:false,error:'Please wait a moment before scanning this same area again.'});
- try{const {data,endpoint}=await overpass(overpassQuery(b));const seen=new Set();const items=(data.elements||[]).map(el=>{const lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon;if(lat==null||lon==null)return null;const t=el.tags||{};const category=t.natural==='tree'?'tree':(t.natural==='wood'||t.landuse==='forest')?'green_area':t.leisure==='park'?'park':t.leisure==='garden'?'garden':t.amenity==='shelter'?'shelter':t.highway==='bus_stop'?'bus_shelter':'covered_walkway';const id=`${el.type}/${el.id}`;if(seen.has(id))return null;seen.add(id);return{id,lat,lon,category,name:t.name||t['name:en']||null,source:'OpenStreetMap / Overpass',status:'mapped_candidate',tags:t}}).filter(Boolean);const value={ok:true,items,meta:{count:items.length,endpoint,osmBase:data.osm3s?.timestamp_osm_base||null,bbox:b}};cache.set(key,{expires:Date.now()+CACHE_TTL,value});return send(res,200,value)}catch(e){return send(res,503,{ok:false,error:'Shade discovery service is temporarily unavailable. No conclusion about shade availability was made.',detail:e.message})}
+ try{const {data,endpoint}=await overpass(overpassQuery(b));const seen=new Set();const items=(data.elements||[]).map(el=>{const lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon;if(lat==null||lon==null)return null;const t=el.tags||{};const {category,hasCover,coverReason}=classifyTags(t);const id=`${el.type}/${el.id}`;if(seen.has(id))return null;seen.add(id);return{id,lat,lon,category,hasCover,coverReason,name:t.name||t['name:en']||null,source:'OpenStreetMap / Overpass',status:hasCover?'cover_noted':'mapped_candidate',tags:t}}).filter(Boolean);const value={ok:true,items,meta:{count:items.length,endpoint,osmBase:data.osm3s?.timestamp_osm_base||null,bbox:b}};cache.set(key,{expires:Date.now()+CACHE_TTL,value});return send(res,200,value)}catch(e){return send(res,503,{ok:false,error:'Shade discovery service is temporarily unavailable. No conclusion about shade availability was made.',detail:e.message})}
 }
 if(u.pathname==='/api/search'){
  const q=(u.searchParams.get('q')||'').trim();if(q.length<2)return send(res,200,{ok:true,items:[]});if(!rate('search',1000))return send(res,429,{ok:false,error:'Search is rate-limited. Please wait a moment.'});
