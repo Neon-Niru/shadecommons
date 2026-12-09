@@ -3,9 +3,9 @@
   color-scheme: light;
 
   --bg-app: #DCE3E7;
-  --bg-sidebar: linear-gradient(165deg, rgba(252, 254, 255, 0.78), rgba(233, 240, 244, 0.66));
-  --bg-card: linear-gradient(165deg, rgba(255, 255, 255, 0.74), rgba(244, 248, 250, 0.58));
-  --bg-elevated: linear-gradient(165deg, rgba(255, 255, 255, 0.90), rgba(242, 247, 249, 0.80));
+  --bg-sidebar: linear-gradient(165deg, rgba(252, 254, 255, 0.56), rgba(233, 240, 244, 0.42));
+  --bg-card: linear-gradient(165deg, rgba(255, 255, 255, 0.52), rgba(244, 248, 250, 0.36));
+  --bg-elevated: linear-gradient(165deg, rgba(255, 255, 255, 0.84), rgba(242, 247, 249, 0.72));
 
   --brand-primary: #1F3A47;
   --brand-secondary: #2B5948;
@@ -27,13 +27,13 @@
   --button-secondary-bg: rgba(43, 89, 72, 0.88);
   --button-secondary-text: #F7F9FA;
 
-  --legend-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.72), rgba(244, 248, 250, 0.56));
+  --legend-bg: linear-gradient(165deg, rgba(255, 255, 255, 0.50), rgba(244, 248, 250, 0.34));
   --legend-border: rgba(24, 34, 40, 0.16);
 
   --popup-bg: rgba(252, 253, 254, 0.92);
   --popup-text: #182228;
 
-  --glass-blur: blur(14px) saturate(135%);
+  --glass-blur: blur(18px) saturate(140%);
   --shadow-panel: 0 10px 26px rgba(15, 25, 32, 0.14);
   --map-sat-filter: saturate(95%) contrast(102%) brightness(98%);
   --map-osm-filter: saturate(85%) contrast(102%) brightness(95%);
@@ -43,9 +43,9 @@
   color-scheme: dark;
 
   --bg-app: #10181E;
-  --bg-sidebar: linear-gradient(165deg, rgba(28, 41, 50, 0.74), rgba(15, 23, 29, 0.64));
-  --bg-card: linear-gradient(165deg, rgba(36, 52, 64, 0.64), rgba(22, 32, 40, 0.54));
-  --bg-elevated: linear-gradient(165deg, rgba(32, 46, 56, 0.90), rgba(18, 27, 34, 0.84));
+  --bg-sidebar: linear-gradient(165deg, rgba(28, 41, 50, 0.54), rgba(15, 23, 29, 0.42));
+  --bg-card: linear-gradient(165deg, rgba(36, 52, 64, 0.46), rgba(22, 32, 40, 0.34));
+  --bg-elevated: linear-gradient(165deg, rgba(32, 46, 56, 0.86), rgba(18, 27, 34, 0.78));
 
   --brand-primary: #8AB2C4;
   --brand-secondary: #74A892;
@@ -67,16 +67,16 @@
   --button-secondary-bg: rgba(48, 88, 72, 0.84);
   --button-secondary-text: #F4F8FA;
 
-  --legend-bg: linear-gradient(165deg, rgba(34, 49, 60, 0.66), rgba(20, 29, 36, 0.56));
+  --legend-bg: linear-gradient(165deg, rgba(34, 49, 60, 0.46), rgba(20, 29, 36, 0.34));
   --legend-border: rgba(237, 242, 245, 0.16);
 
   --popup-bg: rgba(22, 32, 40, 0.92);
   --popup-text: #EDF2F5;
 
-  --glass-blur: blur(16px) saturate(135%);
+  --glass-blur: blur(18px) saturate(140%);
   --shadow-panel: 0 12px 30px rgba(0, 0, 0, 0.42);
   --map-sat-filter: brightness(70%) contrast(106%) saturate(92%);
-  --map-osm-filter: brightness(60%) contrast(108%) saturate(78%);
+  --map-osm-filter: brightness(34%) contrast(116%) saturate(75%);
 }
 
 :root {
@@ -120,7 +120,7 @@ body {
   -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--glass-shine);
   border-right: 1px solid var(--border-default);
-  padding: calc(22px + env(safe-area-inset-top)) 22px calc(22px + env(safe-area-inset-bottom));
+  padding: calc(26px + env(safe-area-inset-top)) 24px calc(26px + env(safe-area-inset-bottom));
   overflow: auto;
   z-index: 1200;
 }
@@ -129,8 +129,8 @@ body {
   display: flex;
   gap: 12px;
   align-items: center;
-  margin-bottom: 20px;
-  padding-bottom: 16px;
+  margin-bottom: 24px;
+  padding-bottom: 18px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -192,7 +192,7 @@ body {
 
 .search-wrap {
   position: relative;
-  margin-bottom: 16px;
+  margin-bottom: 20px;
 }
 
 .search-row {
@@ -296,7 +296,7 @@ body {
 .controls {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 12px;
 }
 
 .controls button,
@@ -333,8 +333,8 @@ body {
 }
 
 .community-section {
-  margin-top: 20px;
-  padding-top: 18px;
+  margin-top: 26px;
+  padding-top: 22px;
   border-top: 1px solid var(--border-default);
 }
 
@@ -364,7 +364,7 @@ body {
 .community-list {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 12px;
 }
 
 .community-item {
@@ -420,8 +420,8 @@ body {
 }
 
 .legend {
-  margin-top: 20px;
-  padding: 14px 15px;
+  margin-top: 26px;
+  padding: 16px 17px;
   border-radius: var(--radius-box);
   background: var(--legend-bg);
   backdrop-filter: var(--glass-blur);
@@ -445,7 +445,7 @@ body {
   font-size: var(--fs-body);
   line-height: 1.45;
   color: var(--text-primary);
-  margin: 7px 0;
+  margin: 9px 0;
 }
 
 .swatch {
@@ -467,7 +467,7 @@ body {
 .footer {
   font-size: var(--fs-small);
   color: var(--text-muted);
-  margin-top: 18px;
+  margin-top: 24px;
   line-height: 1.55;
 }
 
@@ -498,7 +498,7 @@ main {
   transition: filter 160ms ease;
 }
 
-.leaflet-tile-pane .leaflet-layer:nth-child(3) {
+[data-theme="dark"] .leaflet-tile-pane img[src*="tile.openstreetmap.org"] {
   filter: var(--map-osm-filter);
 }
 
