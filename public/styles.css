@@ -1,64 +1,90 @@
+}
 
-[data-theme="dark"] {
-  color-scheme: dark;
+.route-panel h3 {
+  margin: 6px 24px 4px 0;
+  font-size: 15px;
+  color: var(--text-primary);
+}
 
-  /* Main backgrounds */
-  --bg-app: #021420;
-  --bg-sidebar: #05263D;
-  --bg-card: #0A1F2A;
-  --bg-elevated: #0F212E;
+.route-meta {
+  font-size: 11px;
+  color: var(--text-primary);
+  margin-bottom: 12px;
+}
 
-  /* Brand colors */
-  --brand-primary: #38A6C8;
-  --brand-secondary: #36B6A4;
-  --brand-accent: #E8B94F;
+.route-steps {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
 
-  /* Text */
-  --text-primary: #E6EEF2;
-  --text-secondary: #9BAEBB;
-  --text-muted: #718995;
+.route-step {
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
 
-  /* Borders */
-  --border-default: #214052;
-  --border-subtle: #173344;
+.route-step:last-child {
+  border-bottom: 0;
+}
 
-  /* Interactive states */
-  --bg-hover: #123448;
-  --bg-selected: #16465A;
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--brand-secondary);
+  outline-offset: 3px;
+}
 
-  /* Buttons */
-  --button-primary-bg: #1689A8;
-  --button-primary-text: #FFFFFF;
-  --button-secondary-bg: #167F79;
-  --button-secondary-text: #FFFFFF;
+@media (max-width: 900px) {
+  .app {
+    grid-template-columns: 1fr;
+  }
 
-  /* Map legends and overlays */
-  --legend-bg: #082333;
-  --legend-border: #214052;
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(390px, 92vw);
+    height: 100dvh;
+    transform: translateX(-102%);
+    transition: transform .25s ease, background-color 160ms ease, border-color 160ms ease;
+    box-shadow: var(--shadow-panel);
+  }
 
-  /* Map popups */
-  --popup-bg: #0A2637;
-  --popup-text: #E6EEF2;
+  .sidebar.open {
+    transform: none;
+  }
 
-  /* Shadows */
-  --shadow-panel: 0 8px 28px rgba(0, 0, 0, .38);
+  .drawer-close,
+  .menu-btn {
+    display: inline-block;
+  }
 
-  /* Map appearance */
-  --map-filter: invert(92%) hue-rotate(180deg) saturate(85%) brightness(88%) contrast(100%);
+  main {
+    height: 100dvh;
+  }
 
-  /* GIS layer colors */
-  --layer-trees: #43B978;
-  --layer-parks: #36A9E0;
-  --layer-forests: #25865D;
-  --layer-shelters: #E8B94F;
-  --layer-bus-shelters: #F18A52;
-  --layer-walkways: #A18AF0;
+  .map-top {
+    left: 12px;
+    right: 12px;
+  }
 
-  /* Analytical heatmap colors */
-  --heat-tree-low: #1676B8;
-  --heat-tree-high: #F04438;
-  --heat-shade-low: #176BC0;
-  --heat-shade-high: #F5C451;
-  --heat-urban-low: #258DE0;
-  --heat-urban-high: #EF5145;
+  .data-panel,
+  .legend-panel {
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    right: 12px;
+  }
+
+  .data-panel > div {
+    padding: 8px 10px;
+  }
+
+  .data-panel > div:nth-child(2) {
+    display: none;
+  }
+
+  .route-panel {
+    width: min(360px, calc(100vw - 24px));
+    right: 12px;
+    top: calc(68px + env(safe-area-inset-top));
+  }
 }
