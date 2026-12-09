@@ -5,6 +5,19 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {URL} from 'node:url';
 
+let pgPool=null;
+async function getPgPool(){
+  if(pgPool)return pgPool;
+  const connStr=process.env.DATABASE_URL||'';
+  if(!connStr)return null;
+  const {Pool}=await import('pg');
+  pgPool=new Pool({
+    connectionString:connStr,
+    ssl:{rejectUnauthorized:false}
+  });
+  return pgPool;
+}
+
 const PORT=Number(process.env.PORT||3000);
 const ROOT=path.resolve('public');
 const APP_NAME=process.env.APP_NAME||'Shade Commons India/1.0 (+local)';
@@ -21,7 +34,7 @@ function rate(key,ms){const n=Date.now(),l=recent.get(key)||0;if(n-l<ms)return f
 function getText(url,opts={},timeout=12000){return new Promise((resolve,reject)=>{const u=new URL(url);const lib=u.protocol==='https:'?https:http;const req=lib.request(u,{method:opts.method||'GET',headers:opts.headers||{},timeout},r=>{let d='';r.setEncoding('utf8');r.on('data',c=>d+=c);r.on('end',()=>r.statusCode>=200&&r.statusCode<300?resolve(d):reject(new Error(`${r.statusCode} ${r.statusMessage||''}`)))});req.on('timeout',()=>req.destroy(new Error('timeout')));req.on('error',reject);if(opts.body)req.write(opts.body);req.end()})}
 function cleanBbox(q){const a=['south','west','north','east'].map(k=>Number(q.get(k)));if(a.some(Number.isNaN)||a[0]>=a[2]||a[1]>=a[3]||a[0]<-90||a[2]>90||a[1]<-180||a[3]>180)return null;if((a[2]-a[0])*(a[3]-a[1])>0.35)return null;return a}
 
-function hasSupabase(){return Boolean(SUPABASE_URL&&SUPABASE_KEY)}
+function hasSupabase(){return Boolean(process.env.DATABASE_URL||(SUPABASE_URL&&SUPABASE_KEY))}
 
 function supabaseHeaders(extra={}){
   return {apikey:SUPABASE_KEY,...extra};
@@ -43,7 +56,22 @@ function formatCommunityRow(row){
 }
 
 async function fetchCommunitySpots(bbox=null){
-  if(!hasSupabase())return [];
+  const pool=await getPgPool();
+  if(pool){
+    if(Array.isArray(bbox)&&bbox.length===4){
+      const [south,west,north,east]=bbox;
+      const {rows}=await pool.query(
+        'select id,name,cover_reason,lat,lon,created_at from public.community_spots where lat >= $1 and lat <= $2 and lon >= $3 and lon <= $4 order by created_at desc limit 500',
+        [south,north,west,east]
+      );
+      return rows.map(formatCommunityRow).filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon));
+    }
+    const {rows}=await pool.query(
+      'select id,name,cover_reason,lat,lon,created_at from public.community_spots order by created_at desc limit 500'
+    );
+    return rows.map(formatCommunityRow).filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon));
+  }
+  if(!SUPABASE_URL||!SUPABASE_KEY)return [];
   const u=new URL(`${SUPABASE_URL}/rest/v1/community_spots`);
   u.searchParams.set('select','id,name,cover_reason,lat,lon,created_at');
   u.searchParams.set('order','created_at.desc');
@@ -66,6 +94,14 @@ async function fetchCommunitySpots(bbox=null){
 async function insertCommunitySpot({name,coverReason,lat,lon}){
   if(!hasSupabase())throw new Error('Supabase is not configured on the server.');
   const id=`comm-${crypto.randomUUID()}`;
+  const pool=await getPgPool();
+  if(pool){
+    const {rows}=await pool.query(
+      'insert into public.community_spots (id,name,cover_reason,lat,lon) values ($1,$2,$3,$4,$5) returning id,name,cover_reason,lat,lon,created_at',
+      [id,name,coverReason,lat,lon]
+    );
+    return formatCommunityRow(rows[0]||{id,name,cover_reason:coverReason,lat,lon});
+  }
   const payload=[{
     id,
     name,
