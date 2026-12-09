@@ -5,6 +5,13 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/
   attribution: 'Tiles &copy; Esri &mdash; OpenStreetMap contributors'
 }).addTo(map);
 
+// Real distance scale bar (metric)
+L.control.scale({
+  position: 'bottomleft',
+  metric: true,
+  imperial: false
+}).addTo(map);
+
 const shadeLayer = L.layerGroup().addTo(map);
 const communityLayer = L.layerGroup().addTo(map);
 
@@ -273,6 +280,28 @@ async function scanCurrentArea() {
   const data = await res.json();
   if (data.ok && Array.isArray(data.items)) {
     renderItems(data.items);
+    return data.items;
+  }
+  return [];
+}
+
+function highlightBestShade(items = []) {
+  const ref = getReferenceCoords();
+  const scored = items
+    .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon))
+    .map((x) => ({
+      ...x,
+      _dist: distanceMeters(ref.lat, ref.lon, x.lat, x.lon)
+    }))
+    .sort((a, b) => a._dist - b._dist);
+
+  if (scored.length > 0) {
+    const best = scored[0];
+    map.setView([best.lat, best.lon], 18);
+    L.popup()
+      .setLatLng([best.lat, best.lon])
+      .setContent(`<strong>Best nearby shade: ${best.name || best.coverReason || 'Shade spot'}</strong><br>${Math.round(best._dist)} m away`)
+      .openOn(map);
   }
 }
 
@@ -301,95 +330,125 @@ async function submitCommunitySpot({ name, coverReason }) {
   return data.item;
 }
 
+function setThemeMode(mode) {
+  const cleanMode = mode === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = cleanMode;
+  document.body.dataset.theme = cleanMode;
+  document.documentElement.classList.toggle('dark-theme', cleanMode === 'dark');
+  document.body.classList.toggle('dark-theme', cleanMode === 'dark');
+  try {
+    localStorage.setItem('shade_theme', cleanMode);
+  } catch (_) {}
+}
+
 function applySavedTheme() {
-  const saved = localStorage.getItem('shade_theme');
-  if (saved === 'light' || saved === 'dark') {
-    document.documentElement.dataset.theme = saved;
-  }
+  let saved = 'light';
+  try {
+    const stored = localStorage.getItem('shade_theme');
+    if (stored === 'dark' || stored === 'light') saved = stored;
+  } catch (_) {}
+  setThemeMode(saved);
 }
 
 function findButtonByText(labelSubstring) {
   const target = labelSubstring.toLowerCase();
-  return Array.from(document.querySelectorAll('button')).find((btn) =>
-    (btn.textContent || '').toLowerCase().includes(target)
+  return Array.from(document.querySelectorAll('button, [role="button"]')).find((btn) =>
+    (btn.textContent || btn.getAttribute('aria-label') || btn.title || '').toLowerCase().includes(target)
   );
+}
+
+function attachOnce(el, handler) {
+  if (!el || el.dataset.shadeBound === 'true') return;
+  el.dataset.shadeBound = 'true';
+  el.addEventListener('click', (e) => {
+    handler(e);
+  });
 }
 
 function bindUiControls() {
   const byId = (id) => document.getElementById(id);
 
-  const themeBtn = byId('themeToggle') || document.querySelector('[data-theme-toggle]') || document.querySelector('header button');
-  if (themeBtn) {
-    themeBtn.addEventListener('click', () => {
-      const root = document.documentElement;
-      const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-      root.dataset.theme = next;
-      localStorage.setItem('shade_theme', next);
-    });
-  }
+  // Theme toggle button
+  const themeBtn =
+    byId('themeToggle') ||
+    byId('themeBtn') ||
+    document.querySelector('[data-theme-toggle]') ||
+    document.querySelector('header button');
+  attachOnce(themeBtn, () => {
+    const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    setThemeMode(current === 'dark' ? 'light' : 'dark');
+  });
 
+  // 1. Use my location
   const locBtn = byId('useLocationBtn') || byId('locateBtn') || findButtonByText('use my location');
-  if (locBtn && navigator.geolocation) {
-    locBtn.addEventListener('click', () => {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          userLiveCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-          map.setView([pos.coords.latitude, pos.coords.longitude], 17);
-          renderCommunityWithin500m();
-          scanCurrentArea().catch(() => {});
-        },
-        (err) => console.warn('Geolocation error:', err.message)
-      );
-    });
-  }
+  attachOnce(locBtn, () => {
+    if (!navigator.geolocation) {
+      renderCommunityWithin500m();
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        userLiveCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        map.setView([userLiveCoords.lat, userLiveCoords.lon], 17);
+        renderCommunityWithin500m();
+        scanCurrentArea().catch(() => {});
+      },
+      (err) => {
+        console.warn('Geolocation error:', err.message);
+        renderCommunityWithin500m();
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
 
+  // 2. Track my movement
   const trackBtn = byId('trackBtn') || byId('trackMovementBtn') || findButtonByText('track my movement');
-  if (trackBtn && navigator.geolocation) {
-    trackBtn.addEventListener('click', () => {
-      if (trackingWatchId !== null) {
-        navigator.geolocation.clearWatch(trackingWatchId);
-        trackingWatchId = null;
-        trackBtn.classList.remove('active');
-        return;
-      }
-      trackingWatchId = navigator.geolocation.watchPosition(
-        (pos) => {
-          userLiveCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-          map.panTo([pos.coords.latitude, pos.coords.longitude]);
-          renderCommunityWithin500m();
-        },
-        (err) => console.warn('Track error:', err.message),
-        { enableHighAccuracy: true }
-      );
-      trackBtn.classList.add('active');
-    });
-  }
+  attachOnce(trackBtn, () => {
+    if (!navigator.geolocation) return;
+    if (trackingWatchId !== null) {
+      navigator.geolocation.clearWatch(trackingWatchId);
+      trackingWatchId = null;
+      trackBtn.classList.remove('active', 'is-active');
+      trackBtn.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    trackingWatchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        userLiveCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        map.panTo([userLiveCoords.lat, userLiveCoords.lon]);
+        renderCommunityWithin500m();
+      },
+      (err) => console.warn('Track error:', err.message),
+      { enableHighAccuracy: true, maximumAge: 3000, timeout: 10000 }
+    );
+    trackBtn.classList.add('active', 'is-active');
+    trackBtn.setAttribute('aria-pressed', 'true');
+  });
 
+  // 3. Scan current area
   const scanBtn = byId('scanAreaBtn') || byId('scanBtn') || findButtonByText('scan current area');
-  if (scanBtn) {
-    scanBtn.addEventListener('click', () => {
-      scanCurrentArea().catch((err) => console.error('Scan failed:', err));
-    });
-  }
+  attachOnce(scanBtn, () => {
+    renderCommunityWithin500m();
+    scanCurrentArea().catch((err) => console.error('Scan failed:', err));
+  });
 
+  // 4. Find best shade
   const bestBtn = byId('bestShadeBtn') || byId('findBestShadeBtn') || findButtonByText('find best shade');
-  if (bestBtn) {
-    bestBtn.addEventListener('click', () => {
-      scanCurrentArea().catch((err) => console.error('Best shade scan failed:', err));
-    });
-  }
+  attachOnce(bestBtn, async () => {
+    const items = await scanCurrentArea().catch(() => []);
+    highlightBestShade(items);
+  });
 
+  // + Add spot
   const addSpotBtn = byId('addSpotBtn') || byId('openAddSpotBtn') || findButtonByText('add spot');
-  if (addSpotBtn) {
-    addSpotBtn.addEventListener('click', () => {
-      const formEl = byId('addSpotForm') || byId('communityForm') || document.querySelector('[data-add-spot-form]');
-      if (formEl) {
-        formEl.classList.toggle('hidden');
-        formEl.style.display = formEl.style.display === 'none' ? 'block' : '';
-      }
-      window.ShadeCommonsApp.enableClickToPin();
-    });
-  }
+  attachOnce(addSpotBtn, () => {
+    const formEl = byId('addSpotForm') || byId('communityForm') || document.querySelector('[data-add-spot-form]');
+    if (formEl) {
+      formEl.classList.toggle('hidden');
+      if (formEl.style.display === 'none') formEl.style.display = 'block';
+    }
+    window.ShadeCommonsApp.enableClickToPin();
+  });
 }
 
 window.ShadeCommonsApp = {
@@ -404,7 +463,9 @@ window.ShadeCommonsApp = {
   getNearbyCommunitySpots,
   renderCommunityWithin500m,
   scanCurrentArea,
-  submitCommunitySpot
+  highlightBestShade,
+  submitCommunitySpot,
+  setThemeMode
 };
 
 applySavedTheme();
