@@ -2,6 +2,7 @@ import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {URL} from 'node:url';
 
 const PORT=Number(process.env.PORT||3000);
@@ -11,12 +12,78 @@ const OVERPASS=[process.env.OVERPASS_URL,'https://ovp.dresel.systems/api-as/inte
 const cache=new Map(), recent=new Map(), CACHE_TTL=300000;
 
 const VALHALLA=[process.env.VALHALLA_URL,'https://valhalla1.openstreetmap.de/route','https://valhalla.openstreetmap.de/route'].filter(Boolean);
+const SUPABASE_URL=(process.env.SUPABASE_URL||'').replace(/\/$/,'');
+const SUPABASE_KEY=process.env.SUPABASE_ANON_KEY||'';
 
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8'};
-function send(res,status,body,type='application/json'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Access-Control-Allow-Origin':'*'});if(Buffer.isBuffer(body))return res.end(body);res.end(typeof body==='string'?body:JSON.stringify(body));}
+function send(res,status,body,type='application/json'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type'});if(Buffer.isBuffer(body))return res.end(body);res.end(typeof body==='string'?body:JSON.stringify(body))}
 function rate(key,ms){const n=Date.now(),l=recent.get(key)||0;if(n-l<ms)return false;recent.set(key,n);return true}
 function getText(url,opts={},timeout=12000){return new Promise((resolve,reject)=>{const u=new URL(url);const lib=u.protocol==='https:'?https:http;const req=lib.request(u,{method:opts.method||'GET',headers:opts.headers||{},timeout},r=>{let d='';r.setEncoding('utf8');r.on('data',c=>d+=c);r.on('end',()=>r.statusCode>=200&&r.statusCode<300?resolve(d):reject(new Error(`${r.statusCode} ${r.statusMessage||''}`)))});req.on('timeout',()=>req.destroy(new Error('timeout')));req.on('error',reject);if(opts.body)req.write(opts.body);req.end()})}
 function cleanBbox(q){const a=['south','west','north','east'].map(k=>Number(q.get(k)));if(a.some(Number.isNaN)||a[0]>=a[2]||a[1]>=a[3]||a[0]<-90||a[2]>90||a[1]<-180||a[3]>180)return null;if((a[2]-a[0])*(a[3]-a[1])>0.35)return null;return a}
+
+function hasSupabase(){return Boolean(SUPABASE_URL&&SUPABASE_KEY)}
+
+function formatCommunityRow(row){
+  return {
+    id:String(row.id),
+    name:String(row.name||'Local shade spot'),
+    category:'community',
+    lat:Number(row.lat),
+    lon:Number(row.lon),
+    hasCover:true,
+    coverReason:String(row.cover_reason||'Community / local shade'),
+    source:'Community',
+    status:'cover_noted',
+    createdAt:row.created_at||null
+  };
+}
+
+async function fetchCommunitySpots(bbox=null){
+  if(!hasSupabase())return [];
+  const u=new URL(`${SUPABASE_URL}/rest/v1/community_spots`);
+  u.searchParams.set('select','id,name,cover_reason,lat,lon,created_at');
+  u.searchParams.set('order','created_at.desc');
+  u.searchParams.set('limit','500');
+  if(Array.isArray(bbox)&&bbox.length===4){
+    const [south,west,north,east]=bbox;
+    u.searchParams.set('and',`(lat.gte.${south},lat.lte.${north},lon.gte.${west},lon.lte.${east})`);
+  }
+  const txt=await getText(u.toString(),{
+    method:'GET',
+    headers:{
+      apikey:SUPABASE_KEY,
+      Authorization:`Bearer ${SUPABASE_KEY}`,
+      Accept:'application/json'
+    }
+  },10000);
+  const rows=JSON.parse(txt||'[]');
+  if(!Array.isArray(rows))return [];
+  return rows.map(formatCommunityRow).filter(x=>Number.isFinite(x.lat)&&Number.isFinite(x.lon));
+}
+
+async function insertCommunitySpot({name,coverReason,lat,lon}){
+  if(!hasSupabase())throw new Error('Supabase is not configured on the server.');
+  const id=`comm-${crypto.randomUUID()}`;
+  const payload=[{
+    id,
+    name,
+    cover_reason:coverReason,
+    lat,
+    lon
+  }];
+  const txt=await getText(`${SUPABASE_URL}/rest/v1/community_spots`,{
+    method:'POST',
+    headers:{
+      apikey:SUPABASE_KEY,
+      Authorization:`Bearer ${SUPABASE_KEY}`,
+      'Content-Type':'application/json',
+      Prefer:'return=representation'
+    },
+    body:JSON.stringify(payload)
+  },10000);
+  const rows=JSON.parse(txt||'[]');
+  return formatCommunityRow(Array.isArray(rows)&&rows[0]?rows[0]:{id,name,cover_reason:coverReason,lat,lon});
+}
 
 function overpassQuery(b){
   const box=b.join(',');
@@ -61,10 +128,39 @@ function classifyTags(t={}){
 }
 
 async function overpass(q){let last;for(const endpoint of OVERPASS){try{const body='data='+encodeURIComponent(q);const txt=await getText(endpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','User-Agent':APP_NAME,'Referer':'http://localhost:'+PORT+'/'},body},26000);return {data:JSON.parse(txt),endpoint}}catch(e){last=e}}throw last||new Error('No Overpass endpoint available')}
-async function route(req,res){const u=new URL(req.url,'http://localhost');if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,OPTIONS','Access-Control-Allow-Headers':'Content-Type'});return res.end()}
-if(u.pathname==='/api/health')return send(res,200,{ok:true,project:'Shade Commons India',overpassCount:OVERPASS.length,time:new Date().toISOString()});
+async function route(req,res){const u=new URL(req.url,'http://localhost');if(req.method==='OPTIONS'){res.writeHead(204,{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type'});return res.end()}
+if(u.pathname==='/api/health')return send(res,200,{ok:true,project:'Shade Commons India',overpassCount:OVERPASS.length,supabaseConfigured:hasSupabase(),time:new Date().toISOString()});
 
 function distanceKm(a,b,c,d){const R=6371,p=Math.PI/180,x=(c-a)*p,y=(d-b)*p,q=Math.sin(x/2)**2+Math.cos(a*p)*Math.cos(c*p)*Math.sin(y/2)**2;return R*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q))}
+
+if(u.pathname==='/api/community' && req.method==='GET'){
+  try{
+    const b=cleanBbox(u.searchParams);
+    const items=await fetchCommunitySpots(b);
+    return send(res,200,{ok:true,items});
+  }catch(e){
+    return send(res,503,{ok:false,error:'Could not load community shade spots.',detail:e.message});
+  }
+}
+
+if(u.pathname==='/api/community' && req.method==='POST'){
+  let raw='';req.on('data',c=>raw+=c);await new Promise(resolve=>req.on('end',resolve));
+  try{
+    if(!rate('community_post',1500))return send(res,429,{ok:false,error:'Please wait a moment before adding another spot.'});
+    const body=JSON.parse(raw||'{}');
+    const name=String(body.name||'').trim().slice(0,120);
+    const coverReason=String(body.coverReason||body.cover_reason||'Cover noted').trim().slice(0,140)||'Cover noted';
+    const lat=Number(body.lat),lon=Number(body.lon);
+    if(!name||!Number.isFinite(lat)||!Number.isFinite(lon)||lat<-90||lat>90||lon<-180||lon>180){
+      return send(res,400,{ok:false,error:'Please provide a valid spot name and coordinates.'});
+    }
+    const item=await insertCommunitySpot({name,coverReason,lat,lon});
+    cache.clear();
+    return send(res,201,{ok:true,item});
+  }catch(e){
+    return send(res,503,{ok:false,error:'Could not save community shade spot.',detail:e.message});
+  }
+}
 
 if(u.pathname==='/api/route' && req.method==='POST'){
  let raw='';req.on('data',c=>raw+=c);await new Promise(resolve=>req.on('end',resolve));
@@ -82,7 +178,20 @@ if(u.pathname==='/api/route' && req.method==='POST'){
 
 if(u.pathname==='/api/shade'){
  const b=cleanBbox(u.searchParams);if(!b)return send(res,400,{ok:false,error:'Invalid or oversized map area. Zoom in slightly and retry.'});const key=b.map(x=>x.toFixed(4)).join(',');const c=cache.get(key);if(c&&c.expires>Date.now())return send(res,200,{...c.value,cached:true});if(!rate('shade:'+key,1200))return send(res,429,{ok:false,error:'Please wait a moment before scanning this same area again.'});
- try{const {data,endpoint}=await overpass(overpassQuery(b));const seen=new Set();const items=(data.elements||[]).map(el=>{const lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon;if(lat==null||lon==null)return null;const t=el.tags||{};const {category,hasCover,coverReason}=classifyTags(t);const id=`${el.type}/${el.id}`;if(seen.has(id))return null;seen.add(id);return{id,lat,lon,category,hasCover,coverReason,name:t.name||t['name:en']||null,source:'OpenStreetMap / Overpass',status:hasCover?'cover_noted':'mapped_candidate',tags:t}}).filter(Boolean);const value={ok:true,items,meta:{count:items.length,endpoint,osmBase:data.osm3s?.timestamp_osm_base||null,bbox:b}};cache.set(key,{expires:Date.now()+CACHE_TTL,value});return send(res,200,value)}catch(e){return send(res,503,{ok:false,error:'Shade discovery service is temporarily unavailable. No conclusion about shade availability was made.',detail:e.message})}
+ try{
+  const {data,endpoint}=await overpass(overpassQuery(b));
+  const communityItems=await fetchCommunitySpots(b).catch(()=>[]);
+  const seen=new Set();
+  const osmItems=(data.elements||[]).map(el=>{const lat=el.lat??el.center?.lat,lon=el.lon??el.center?.lon;if(lat==null||lon==null)return null;const t=el.tags||{};const {category,hasCover,coverReason}=classifyTags(t);const id=`${el.type}/${el.id}`;if(seen.has(id))return null;seen.add(id);return{id,lat,lon,category,hasCover,coverReason,name:t.name||t['name:en']||null,source:'OpenStreetMap / Overpass',status:hasCover?'cover_noted':'mapped_candidate',tags:t}}).filter(Boolean);
+  const items=[...communityItems,...osmItems];
+  const value={ok:true,items,meta:{count:items.length,communityCount:communityItems.length,endpoint,osmBase:data.osm3s?.timestamp_osm_base||null,bbox:b}};
+  cache.set(key,{expires:Date.now()+CACHE_TTL,value});
+  return send(res,200,value);
+ }catch(e){
+  const communityItems=await fetchCommunitySpots(b).catch(()=>[]);
+  if(communityItems.length)return send(res,200,{ok:true,items:communityItems,degraded:true,meta:{count:communityItems.length,communityCount:communityItems.length,bbox:b}});
+  return send(res,503,{ok:false,error:'Shade discovery service is temporarily unavailable. No conclusion about shade availability was made.',detail:e.message});
+ }
 }
 if(u.pathname==='/api/search'){
  const q=(u.searchParams.get('q')||'').trim();if(q.length<2)return send(res,200,{ok:true,items:[]});if(!rate('search',1000))return send(res,429,{ok:false,error:'Search is rate-limited. Please wait a moment.'});
