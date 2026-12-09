@@ -1,0 +1,18 @@
+{
+  "name": "Shade Commons India",
+  "short_name": "Shade Commons",
+  "description": "India-wide interactive shade discovery and pedestrian routing using OpenStreetMap.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#07110d",
+  "theme_color": "#07110d",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
