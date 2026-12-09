@@ -1,51 +1,330 @@
 const API_BASE=(window.SHADE_API_BASE||'').replace(/\/$/,'');
+const LOCAL_SHADE_KEY='shade_commons_community_spots_v1';
 const INDIA={center:[22.5937,78.9629],zoom:5};
-const map=L.map('map',{zoomControl:false,minZoom:4,maxZoom:19,preferCanvas:true}).setView(INDIA.center,INDIA.zoom);
+const map=L.map('map',{zoomControl:false,minZoom:3,maxZoom:19,preferCanvas:true}).setView(INDIA.center,INDIA.zoom);
 L.control.zoom({position:'bottomright'}).addTo(map);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
-const els={sidebar:document.getElementById('sidebar'),search:document.getElementById('search'),suggestions:document.getElementById('suggestions'),netDot:document.getElementById('netDot'),netText:document.getElementById('netText'),serviceText:document.getElementById('serviceText'),nearby:document.getElementById('nearbyList'),count:document.getElementById('countStat'),area:document.getElementById('areaLabel'),coord:document.getElementById('coordLabel'),loading:document.getElementById('loading'),loadingText:document.getElementById('loadingText'),toast:document.getElementById('toast'),modal:document.getElementById('modal'),routePanel:document.getElementById('routePanel'),routeTitle:document.getElementById('routeTitle'),routeMeta:document.getElementById('routeMeta'),routeSteps:document.getElementById('routeSteps'),bestShade:document.getElementById('bestShade'),trackBtn:document.getElementById('trackBtn')};
-const catNames={tree:'Individual tree',park:'Park',garden:'Garden',green_area:'Forest / green area',shelter:'Public shelter',bus_shelter:'Bus shelter',covered_walkway:'Covered walkway'};
-const catColors={tree:'#3F9B62',park:'#398FC2',garden:'#398FC2',green_area:'#1F6B4A',shelter:'#D9A62E',bus_shelter:'#D87542',covered_walkway:'#8177D8'};
-let markers=new Map(), allItems=[], userLocation=null, searchTimer=null, scanTimer=null, scanController=null, watchId=null, userMarker=null, accuracyCircle=null, routeLayer=null, routeBusy=false;
-function closeDrawer(){els.sidebar?.classList.remove('open')}
-document.getElementById('menuBtn')?.addEventListener('click',()=>els.sidebar?.classList.add('open'));
-document.getElementById('closeDrawerBtn')?.addEventListener('click',closeDrawer);
-function toast(msg){els.toast.textContent=msg;els.toast.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>els.toast.classList.add('hidden'),4200)}
-function setLoading(v,text='Scanning mapped shade candidates…'){els.loading.classList.toggle('hidden',!v);els.loadingText.textContent=text}
-function network(){const ok=navigator.onLine;els.netDot.className='status-dot '+(ok?'ok':'bad');els.netText.textContent=ok?'Internet connection detected':'Browser reports offline';els.serviceText.textContent=ok?'Map, search, discovery & routing are independent services':'Live discovery/routing needs internet'}
-window.addEventListener('online',network);window.addEventListener('offline',network);network();
-function categoryEnabled(c){const key=c==='garden'?'park':c;return [...document.querySelectorAll('[data-cat]')].find(x=>x.dataset.cat===key)?.checked!==false}
-function icon(c){return L.divIcon({className:'shade-icon',html:`<span style="display:block;width:13px;height:13px;border-radius:50%;background:${catColors[c]||'#3F9B62'};border:2px solid #FFFFFF;box-shadow:0 0 0 2px ${catColors[c]||'#3F9B62'}66,0 3px 10px rgba(23,63,80,.28)"></span>`,iconSize:[17,17],iconAnchor:[8,8]})}
-function popup(item){const title=item.name||catNames[item.category]||'Mapped candidate';return `<div style="min-width:220px"><b style="font-size:13px">${esc(title)}</b><div style="font-size:10px;opacity:.78;margin:5px 0">${esc(catNames[item.category]||item.category)}</div><div style="font-size:10px">Status: <strong>Mapped candidate</strong></div><div style="font-size:10px">Coordinates: ${item.lat.toFixed(5)}, ${item.lon.toFixed(5)}</div><button class="route-small" onclick="window.routeToItem('${item.id}')">↗ Walk here</button><div style="font-size:9px;opacity:.75;margin-top:5px">Source: OpenStreetMap / Overpass</div><div style="font-size:9px;opacity:.75">Mapped does not mean field-verified shade.</div></div>`}
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles &copy; Esri &bull; &copy; OpenStreetMap contributors'}).addTo(map);
+
+const els={
+  sidebar:document.getElementById('sidebar'),
+  search:document.getElementById('search'),
+  suggestions:document.getElementById('suggestions'),
+  communityList:document.getElementById('communityList'),
+  loading:document.getElementById('loading'),
+  loadingText:document.getElementById('loadingText'),
+  toast:document.getElementById('toast'),
+  modal:document.getElementById('modal'),
+  routePanel:document.getElementById('routePanel'),
+  routeTitle:document.getElementById('routeTitle'),
+  routeMeta:document.getElementById('routeMeta'),
+  routeSteps:document.getElementById('routeSteps'),
+  trackBtn:document.getElementById('trackBtn')
+};
+
+const catNames={
+  community:'Community shade',
+  tree:'Individual tree',
+  park:'Park / garden',
+  garden:'Garden',
+  green_area:'Forest / green area',
+  shelter:'Shelter',
+  bus_shelter:'Bus stop / shelter',
+  covered_walkway:'Covered walkway'
+};
+
+const catColors={
+  community:'#36B6A4',
+  tree:'#3F9B62',
+  park:'#398FC2',
+  garden:'#398FC2',
+  green_area:'#1F6B4A',
+  shelter:'#D9A62E',
+  bus_shelter:'#D87542',
+  covered_walkway:'#8177D8'
+};
+
+let markers=new Map(), glows=new Map(), allItems=[], userLocation=null, searchTimer=null, scanTimer=null, scanController=null, watchId=null, userMarker=null, accuracyCircle=null, routeLayer=null, routeBusy=false;
+
 function esc(s){return String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
-function renderMarkers(items){for(const m of markers.values())map.removeLayer(m);markers.clear();for(const item of items){if(!categoryEnabled(item.category))continue;const m=L.marker([item.lat,item.lon],{icon:icon(item.category)}).bindPopup(popup(item));markers.set(item.id,m);m.addTo(map)}els.count.textContent=[...markers.values()].length}
-function mergeItems(items){const mapById=new Map(allItems.map(x=>[x.id,x]));items.forEach(x=>mapById.set(x.id,x));allItems=[...mapById.values()];renderMarkers(allItems);updateNearby()}
-function distanceKm(a,b,c,d){const R=6371;const p=Math.PI/180;const x=(c-a)*p,y=(d-b)*p;const q=Math.sin(x/2)**2+Math.cos(a*p)*Math.cos(c*p)*Math.sin(y/2)**2;return R*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q))}
+function toast(msg){els.toast.textContent=msg;els.toast.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>els.toast.classList.add('hidden'),3800)}
+function setLoading(v,text='Scanning shade spots…'){els.loading.classList.toggle('hidden',!v);els.loadingText.textContent=text}
+function distanceKm(a,b,c,d){const R=6371,p=Math.PI/180,x=(c-a)*p,y=(d-b)*p,q=Math.sin(x/2)**2+Math.cos(a*p)*Math.cos(c*p)*Math.sin(y/2)**2;return R*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q))}
 function fmt(km){return km<1?`${Math.round(km*1000)} m`:`${km.toFixed(1)} km`}
 function fmtTime(sec){const m=Math.max(1,Math.round(sec/60));return m<60?`${m} min`:`${Math.floor(m/60)}h ${m%60}m`}
-function updateNearby(){if(!userLocation){els.nearby.innerHTML='Allow location access to rank nearby candidates.';return}const list=allItems.map(x=>({...x,d:distanceKm(userLocation.lat,userLocation.lon,x.lat,x.lon)})).sort((a,b)=>a.d-b.d).slice(0,5);if(!list.length){els.nearby.innerHTML='No loaded candidates yet. Scan the current area.';return}els.nearby.innerHTML=list.map(x=>`<div class="near-item"><div><strong>${esc(x.name||catNames[x.category])}</strong><small>${esc(catNames[x.category])} • ${x.lat.toFixed(4)}, ${x.lon.toFixed(4)}</small></div><div class="near-actions"><div class="dist">${fmt(x.d)}</div><button onclick="window.routeToItem('${x.id}')">Walk</button></div></div>`).join('')}
-async function fetchJSON(url,options={}){const r=await fetch(API_BASE+url,options);let d={};try{d=await r.json()}catch{}if(!r.ok)throw new Error(d.error||`Request failed (${r.status})`);return d}
-async function scan(){if(!navigator.onLine){toast('You appear to be offline. Map remains usable, but live discovery needs internet.');return}if(scanController)scanController.abort();scanController=new AbortController();const b=map.getBounds();const span=(b.getNorth()-b.getSouth())*(b.getEast()-b.getWest());if(span>0.35){toast('Zoom in a little more so the discovery scan stays fast.');return}setLoading(true);try{const p=new URLSearchParams({south:b.getSouth(),west:b.getWest(),north:b.getNorth(),east:b.getEast()});const d=await fetchJSON('/api/shade?'+p,{signal:scanController.signal});mergeItems(d.items||[]);els.coord.textContent=`${b.getSouth().toFixed(2)}–${b.getNorth().toFixed(2)}° • ${b.getWest().toFixed(2)}–${b.getEast().toFixed(2)}°`;toast(`${d.items?.length||0} mapped candidates discovered in this view.`)}catch(e){if(e.name!=='AbortError')toast(e.message)}finally{setLoading(false)}}
+
+function loadCommunitySpots(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(LOCAL_SHADE_KEY)||'[]');
+    if(!Array.isArray(raw))return[];
+    return raw.map(x=>({...x,category:'community',hasCover:true,coverReason:x.coverReason||'Community / local shade',source:'Community'}));
+  }catch{return[]}
+}
+
+function saveCommunitySpots(list){
+  localStorage.setItem(LOCAL_SHADE_KEY,JSON.stringify(list));
+}
+
+function renderCommunityList(){
+  const spots=loadCommunitySpots();
+  if(!els.communityList)return;
+  if(!spots.length){
+    els.communityList.innerHTML='<div class="community-item"><div><strong>No community spots yet</strong><small>Tap "+ Add spot" to pin real trees or shade here.</small></div></div>';
+    return;
+  }
+  els.communityList.innerHTML=spots.map(s=>`
+    <div class="community-item">
+      <div>
+        <strong>${esc(s.name)}</strong>
+        <small>${esc(s.coverReason||'Cover noted')} • ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</small>
+      </div>
+      <div class="community-actions">
+        <button class="route-small" onclick="window.focusSpot('${s.id}')">Go</button>
+        <button class="route-small" onclick="window.deleteCommunitySpot('${s.id}')">×</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+window.focusSpot=function(id){
+  const item=allItems.find(x=>x.id===id);
+  if(!item)return;
+  map.setView([item.lat,item.lon],17);
+  markers.get(id)?.openPopup();
+};
+
+window.deleteCommunitySpot=function(id){
+  const next=loadCommunitySpots().filter(x=>x.id!==id);
+  saveCommunitySpots(next);
+  allItems=allItems.filter(x=>x.id!==id);
+  renderMarkers(allItems);
+  renderCommunityList();
+  toast('Removed community shade spot.');
+};
+
+function addCommunitySpot(){
+  const target=userLocation||map.getCenter();
+  const lat=Number(target.lat);
+  const lon=Number(target.lng??target.lon);
+  const name=(prompt('Name this shade spot (e.g., 17-year-old roadside tree):','Local shade spot')||'Local shade spot').trim();
+  const coverReason=(prompt('Cover type (e.g., Tree canopy, Covered walkway, Shelter):','Cover noted')||'Cover noted').trim();
+  const item={id:`comm-${Date.now()}`,name:name||'Local shade spot',category:'community',lat,lon,hasCover:true,coverReason:coverReason||'Cover noted',source:'Community'};
+  const updated=[item,...loadCommunitySpots()];
+  saveCommunitySpots(updated);
+  renderCommunityList();
+  mergeItems([item]);
+  map.setView([lat,lon],Math.max(map.getZoom(),16));
+  toast(`Added "${item.name}".`);
+}
+
+document.getElementById('addLocalBtn')?.addEventListener('click',addCommunitySpot);
+
+function markerIcon(item){
+  const color=catColors[item.category]||'#3F9B62';
+  const border=item.hasCover?'2px solid #FFFFFF':'2px dashed #FFFFFF';
+  return L.divIcon({
+    className:'shade-pin',
+    html:`<span style="display:block;width:12px;height:12px;border-radius:50%;background:${color};border:${border};box-shadow:0 0 10px ${color}"></span>`,
+    iconSize:[16,16],
+    iconAnchor:[8,8]
+  });
+}
+
+function popupHtml(item){
+  const status=item.hasCover?'Cover noted':'Mapped candidate (no cover tag)';
+  return `<div style="min-width:200px"><b style="font-size:12px">${esc(item.name||catNames[item.category]||'Shade spot')}</b><div style="font-size:10px;opacity:.82;margin:4px 0">${esc(catNames[item.category]||item.category)} • <strong>${esc(status)}</strong></div><div style="font-size:10px;opacity:.8">${esc(item.coverReason||(item.hasCover?'Cover tagged':'Mapped in OSM'))}</div><button class="route-small" style="margin-top:6px" onclick="window.routeToItem('${item.id}')">↗ Walk here</button></div>`;
+}
+
+function renderMarkers(items){
+  for(const m of markers.values())map.removeLayer(m);
+  for(const g of glows.values())map.removeLayer(g);
+  markers.clear();
+  glows.clear();
+  for(const item of items){
+    const color=catColors[item.category]||'#3F9B62';
+    const glow=L.circle([item.lat,item.lon],{radius:item.category==='park'||item.category==='green_area'?65:26,color:color,weight:0,fillColor:color,fillOpacity:item.hasCover?0.24:0.12,interactive:false}).addTo(map);
+    const m=L.marker([item.lat,item.lon],{icon:markerIcon(item)}).bindPopup(popupHtml(item)).addTo(map);
+    glows.set(item.id,glow);
+    markers.set(item.id,m);
+  }
+}
+
+function mergeItems(items){
+  const byId=new Map(allItems.map(x=>[x.id,x]));
+  for(const x of items)byId.set(x.id,x);
+  allItems=[...byId.values()];
+  renderMarkers(allItems);
+}
+
+async function fetchJSON(url,options={}){
+  const r=await fetch(API_BASE+url,options);
+  let d={};
+  try{d=await r.json()}catch{}
+  if(!r.ok)throw new Error(d.error||`Request failed (${r.status})`);
+  return d;
+}
+
+async function scan(){
+  mergeItems(loadCommunitySpots());
+  if(!navigator.onLine){toast('Offline: showing saved community shade spots.');return}
+  if(scanController)scanController.abort();
+  scanController=new AbortController();
+  const b=map.getBounds();
+  const span=(b.getNorth()-b.getSouth())*(b.getEast()-b.getWest());
+  if(span>0.35){toast('Zoom in a little more to scan shade spots.');return}
+  setLoading(true);
+  try{
+    const p=new URLSearchParams({south:b.getSouth(),west:b.getWest(),north:b.getNorth(),east:b.getEast()});
+    const d=await fetchJSON('/api/shade?'+p,{signal:scanController.signal});
+    mergeItems([...loadCommunitySpots(),...(d.items||[])]);
+    toast(`Loaded ${(d.items?.length||0)+loadCommunitySpots().length} shade spots.`);
+  }catch(e){if(e.name!=='AbortError')toast(e.message)}
+  finally{setLoading(false)}
+}
+
 function scheduleScan(){clearTimeout(scanTimer);scanTimer=setTimeout(scan,700)}
-map.on('moveend zoomend',()=>{els.coord.textContent=`${map.getCenter().lat.toFixed(4)}, ${map.getCenter().lng.toFixed(4)} • zoom ${map.getZoom()}`;scheduleScan()});
-document.getElementById('scanBtn').onclick=()=>{closeDrawer();scan()};document.getElementById('retryBtn').onclick=scan;document.querySelectorAll('[data-cat]').forEach(x=>x.onchange=()=>renderMarkers(allItems));
-document.getElementById('resetBtn').onclick=()=>map.setView(INDIA.center,INDIA.zoom);
-async function search(q){q=q.trim();if(q.length<2)return;els.suggestions.classList.add('hidden');setLoading(true,'Searching India…');try{const d=await fetchJSON('/api/search?q='+encodeURIComponent(q));if(!d.items?.length){toast('No place result found. Try a district, town, village or landmark name.');return}chooseSearch(d.items[0]);}catch(e){toast(e.message)}finally{setLoading(false)}}
-function chooseSearch(x){closeDrawer();map.setView([x.lat,x.lon],Math.max(map.getZoom(),13));els.search.value=x.label||x.name;els.area.textContent=x.name||'Selected place';toast(`Located ${x.label||x.name}. Scanning nearby mapped candidates…`);setTimeout(scan,350)}
-els.search.addEventListener('input',()=>{clearTimeout(searchTimer);const q=els.search.value.trim();if(q.length<3){els.suggestions.classList.add('hidden');return}searchTimer=setTimeout(async()=>{try{const d=await fetchJSON('/api/search?q='+encodeURIComponent(q));els.suggestions.innerHTML=(d.items||[]).map((x,i)=>`<div class="suggestion" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.label)}</small></div>`).join('');els.suggestions.classList.toggle('hidden',!(d.items||[]).length);els.suggestions.querySelectorAll('.suggestion').forEach(el=>el.onclick=()=>chooseSearch(d.items[+el.dataset.i]))}catch{els.suggestions.classList.add('hidden')}},550)});
-els.search.addEventListener('keydown',e=>{if(e.key==='Enter')search(els.search.value)});document.getElementById('searchBtn').onclick=()=>search(els.search.value);document.addEventListener('click',e=>{if(!e.target.closest('.search-wrap'))els.suggestions.classList.add('hidden')});
-function drawUser(){if(!userLocation)return;const isDark=document.documentElement.dataset.theme==='dark';const stroke=isDark?'#F1F5F0':'#FFFFFF';const fill=isDark?'#85B69A':'#287C78';if(!userMarker)userMarker=L.circleMarker([userLocation.lat,userLocation.lon],{radius:8,color:stroke,fillColor:fill,fillOpacity:.95,weight:3}).addTo(map).bindPopup('Your current browser location');else{userMarker.setLatLng([userLocation.lat,userLocation.lon]);userMarker.setStyle({color:stroke,fillColor:fill})}if(!accuracyCircle)accuracyCircle=L.circle([userLocation.lat,userLocation.lon],{radius:80,color:fill,fillColor:fill,fillOpacity:.08,weight:1.5}).addTo(map);else{accuracyCircle.setLatLng([userLocation.lat,userLocation.lon]);accuracyCircle.setRadius(80);accuracyCircle.setStyle({color:fill,fillColor:fill})}}
-function locateOnce(){return new Promise((resolve,reject)=>{if(!navigator.geolocation){toast('Geolocation is not supported by this browser.');reject(new Error('Geolocation is not supported'));return}closeDrawer();setLoading(true,'Requesting your location…');navigator.geolocation.getCurrentPosition(async p=>{userLocation={lat:p.coords.latitude,lon:p.coords.longitude,accuracy:p.coords.accuracy};drawUser();map.setView([userLocation.lat,userLocation.lon],15);updateNearby();try{const d=await fetchJSON(`/api/reverse?lat=${userLocation.lat}&lon=${userLocation.lon}`);els.area.textContent=d.label?.split(',').slice(0,2).join(',')||'Your location'}catch{}setLoading(false);toast(`Location found (±${Math.round(userLocation.accuracy)} m). Nearby distances are straight-line until a walking route is calculated.`);setTimeout(scan,350);resolve(userLocation)},e=>{setLoading(false);toast('Location permission was not granted or the position could not be read.');reject(e)},{enableHighAccuracy:true,timeout:12000,maximumAge:10000})})}
-function toggleTracking(){if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;els.trackBtn.textContent='◎ Track my movement';els.trackBtn.classList.remove('active');toast('Live location tracking stopped.');return}if(!navigator.geolocation){toast('Geolocation is not supported by this browser.');return}closeDrawer();els.trackBtn.textContent='◉ Tracking live location';els.trackBtn.classList.add('active');watchId=navigator.geolocation.watchPosition(async p=>{const old=userLocation;userLocation={lat:p.coords.latitude,lon:p.coords.longitude,accuracy:p.coords.accuracy};drawUser();els.area.textContent='Live location';if(!old||distanceKm(old.lat,old.lon,userLocation.lat,userLocation.lon)>0.08){map.panTo([userLocation.lat,userLocation.lon],{animate:true});updateNearby();scheduleScan()}},e=>{toast('Live location update failed. Check browser location permission.');if(watchId!==null){navigator.geolocation.clearWatch(watchId);watchId=null;els.trackBtn.textContent='◎ Track my movement';els.trackBtn.classList.remove('active')}},{enableHighAccuracy:true,maximumAge:5000,timeout:15000});toast('Live location tracking enabled. Move around and Shade Commons will refresh the nearby shade candidates.')}
-document.getElementById('locateBtn').onclick=locateOnce;els.trackBtn.onclick=toggleTracking;
-function decodePolyline(str,precision=6){let index=0,lat=0,lng=0,out=[];while(index<str.length){let b,shift=0,result=0;do{b=str.charCodeAt(index++)-63;result|=(b&31)<<shift;shift+=5}while(b>=32);let dlat=result&1?~(result>>1):result>>1;lat+=dlat;shift=0;result=0;do{b=str.charCodeAt(index++)-63;result|=(b&31)<<shift;shift+=5}while(b>=32);let dlng=result&1?~(result>>1):result>>1;lng+=dlng;out.push([lat/10**precision,lng/10**precision])}return out}
+map.on('moveend zoomend',scheduleScan);
+document.getElementById('scanBtn').onclick=scan;
+
+async function search(q){
+  q=q.trim();
+  if(q.length<2)return;
+  els.suggestions.classList.add('hidden');
+  setLoading(true,'Searching…');
+  try{
+    const d=await fetchJSON('/api/search?q='+encodeURIComponent(q));
+    if(!d.items?.length){toast('No place found.');return}
+    const x=d.items[0];
+    map.setView([x.lat,x.lon],Math.max(map.getZoom(),14));
+    els.search.value=x.label||x.name;
+    setTimeout(scan,350);
+  }catch(e){toast(e.message)}
+  finally{setLoading(false)}
+}
+
+els.search.addEventListener('input',()=>{
+  clearTimeout(searchTimer);
+  const q=els.search.value.trim();
+  if(q.length<3){els.suggestions.classList.add('hidden');return}
+  searchTimer=setTimeout(async()=>{
+    try{
+      const d=await fetchJSON('/api/search?q='+encodeURIComponent(q));
+      els.suggestions.innerHTML=(d.items||[]).map((x,i)=>`<div class="suggestion" data-i="${i}"><b>${esc(x.name)}</b><small>${esc(x.label)}</small></div>`).join('');
+      els.suggestions.classList.toggle('hidden',!(d.items||[]).length);
+      els.suggestions.querySelectorAll('.suggestion').forEach(el=>el.onclick=()=>{
+        const x=d.items[+el.dataset.i];
+        els.suggestions.classList.add('hidden');
+        els.search.value=x.label||x.name;
+        map.setView([x.lat,x.lon],Math.max(map.getZoom(),14));
+        setTimeout(scan,350);
+      });
+    }catch{els.suggestions.classList.add('hidden')}
+  },500);
+});
+els.search.addEventListener('keydown',e=>{if(e.key==='Enter')search(els.search.value)});
+document.getElementById('searchBtn').onclick=()=>search(els.search.value);
+document.addEventListener('click',e=>{if(!e.target.closest('.search-wrap'))els.suggestions.classList.add('hidden')});
+
+function drawUser(){
+  if(!userLocation)return;
+  const fill=document.documentElement.dataset.theme==='light'?'#173F50':'#38A6C8';
+  if(!userMarker)userMarker=L.circleMarker([userLocation.lat,userLocation.lon],{radius:8,color:'#FFFFFF',fillColor:fill,fillOpacity:.95,weight:2.5}).addTo(map);
+  else{userMarker.setLatLng([userLocation.lat,userLocation.lon]);userMarker.setStyle({fillColor:fill})}
+  if(!accuracyCircle)accuracyCircle=L.circle([userLocation.lat,userLocation.lon],{radius:60,color:fill,fillColor:fill,fillOpacity:.1,weight:1}).addTo(map);
+  else{accuracyCircle.setLatLng([userLocation.lat,userLocation.lon]);accuracyCircle.setStyle({color:fill,fillColor:fill})}
+}
+
+function locateOnce(){
+  return new Promise((resolve,reject)=>{
+    if(!navigator.geolocation){toast('Location not supported.');reject(new Error('No geolocation'));return}
+    setLoading(true,'Getting your location…');
+    navigator.geolocation.getCurrentPosition(p=>{
+      userLocation={lat:p.coords.latitude,lon:p.coords.longitude};
+      drawUser();
+      map.setView([userLocation.lat,userLocation.lon],16);
+      setLoading(false);
+      setTimeout(scan,300);
+      resolve(userLocation);
+    },e=>{setLoading(false);toast('Location permission denied.');reject(e)},{enableHighAccuracy:true,timeout:12000});
+  });
+}
+
+function toggleTracking(){
+  if(watchId!==null){
+    navigator.geolocation.clearWatch(watchId);
+    watchId=null;
+    els.trackBtn.textContent='◎ Track my movement';
+    els.trackBtn.classList.remove('active');
+    return;
+  }
+  if(!navigator.geolocation){toast('Location not supported.');return}
+  els.trackBtn.textContent='◉ Tracking movement';
+  els.trackBtn.classList.add('active');
+  watchId=navigator.geolocation.watchPosition(p=>{
+    userLocation={lat:p.coords.latitude,lon:p.coords.longitude};
+    drawUser();
+    map.panTo([userLocation.lat,userLocation.lon],{animate:true});
+    scheduleScan();
+  },()=>{toast('Tracking failed.');},{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
+}
+
+document.getElementById('locateBtn').onclick=locateOnce;
+els.trackBtn.onclick=toggleTracking;
+
+function decodePolyline(str,precision=6){let index=0,lat=0,lng=0,out=[];while(index<str.length){let b,shift=0,result=0;do{b=str.charCodeAt(index++)-63;result|=(b&31)<<shift;shift+=5}while(b>=32);lat+=result&1?~(result>>1):result>>1;shift=0;result=0;do{b=str.charCodeAt(index++)-63;result|=(b&31)<<shift;shift+=5}while(b>=32);lng+=result&1?~(result>>1):result>>1;out.push([lat/10**precision,lng/10**precision])}return out}
 function clearRoute(){if(routeLayer){map.removeLayer(routeLayer);routeLayer=null}els.routePanel.classList.add('hidden');els.routeSteps.innerHTML=''}
-function applyRouteData(item,d){if(routeLayer)map.removeLayer(routeLayer);const coords=decodePolyline(d.shape,6);const routeColor=document.documentElement.dataset.theme==='dark'?'#85B69A':'#287C78';routeLayer=L.polyline(coords,{color:routeColor,weight:6,opacity:.9}).addTo(map);map.fitBounds(routeLayer.getBounds(),{padding:[60,60]});els.routePanel.classList.remove('hidden');els.routeTitle.textContent=`Walking to ${item.name||catNames[item.category]||'mapped shade candidate'}`;els.routeMeta.textContent=`${fmt(d.distanceKm)} • about ${fmtTime(d.durationSec)} walking`;els.routeSteps.innerHTML=(d.steps||[]).map(s=>`<div class="route-step">${esc(s)}</div>`).join('')||'<div class="route-step">Follow the highlighted walking route.</div>';toast(`Walking route ready: ${fmt(d.distanceKm)} • about ${fmtTime(d.durationSec)}.`)}
-async function routeToItem(id,precomputed=null){const item=allItems.find(x=>x.id===id);if(!item){toast('That shade candidate is no longer loaded.');return}closeDrawer();if(precomputed){applyRouteData(item,precomputed);return}if(!userLocation){await locateOnce();if(!userLocation)return}if(routeBusy)return;routeBusy=true;setLoading(true,'Calculating walking route to shade…');els.routePanel.classList.remove('hidden');els.routeTitle.textContent=`Walking to ${item.name||catNames[item.category]||'mapped shade candidate'}`;els.routeMeta.textContent='Calculating pedestrian route…';els.routeSteps.innerHTML='';try{const d=await fetchJSON('/api/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:userLocation,to:{lat:item.lat,lon:item.lon}})});applyRouteData(item,d)}catch(e){els.routeMeta.textContent='Route unavailable';els.routeSteps.innerHTML='<div class="route-step">Walking route service is unavailable right now. The candidate is still shown on the map; straight-line distance remains available.</div>';toast(e.message)}finally{setLoading(false);routeBusy=false}}
+
+async function routeToItem(id){
+  const item=allItems.find(x=>x.id===id);
+  if(!item)return;
+  if(!userLocation){await locateOnce();if(!userLocation)return}
+  if(routeBusy)return;
+  routeBusy=true;
+  setLoading(true,'Calculating walking route…');
+  els.routePanel.classList.remove('hidden');
+  els.routeTitle.textContent=`Walking to ${item.name||catNames[item.category]||'shade spot'}`;
+  els.routeMeta.textContent='Calculating…';
+  els.routeSteps.innerHTML='';
+  try{
+    const d=await fetchJSON('/api/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:userLocation,to:{lat:item.lat,lon:item.lon}})});
+    if(routeLayer)map.removeLayer(routeLayer);
+    routeLayer=L.polyline(decodePolyline(d.shape,6),{color:'#36B6A4',weight:5,opacity:.92}).addTo(map);
+    map.fitBounds(routeLayer.getBounds(),{padding:[50,50]});
+    els.routeMeta.textContent=`${fmt(d.distanceKm)} • ~${fmtTime(d.durationSec)}`;
+    els.routeSteps.innerHTML=(d.steps||[]).map(s=>`<div class="route-step">${esc(s)}</div>`).join('');
+  }catch(e){els.routeMeta.textContent='Route unavailable';toast(e.message)}
+  finally{setLoading(false);routeBusy=false}
+}
 window.routeToItem=routeToItem;
-async function findBestShade(){if(!userLocation){await locateOnce();if(!userLocation)return}closeDrawer();const candidates=allItems.map(x=>({...x,d:distanceKm(userLocation.lat,userLocation.lon,x.lat,x.lon)})).sort((a,b)=>a.d-b.d).slice(0,5);if(!candidates.length){toast('No mapped shade candidates are loaded yet. Scan your current area first.');return}setLoading(true,'Comparing walking routes to nearby shade…');let best=null;for(const item of candidates){try{const d=await fetchJSON('/api/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:userLocation,to:{lat:item.lat,lon:item.lon}})});const scored={...item,...d};if(!best||scored.durationSec<best.durationSec)best=scored}catch{}}setLoading(false);if(!best){toast('Walking route service is unavailable. Showing the nearest mapped candidate instead.');routeToItem(candidates[0].id);return}els.bestShade.innerHTML=`<div class="best-card"><div><span class="best-label">BEST WALKABLE SHADE</span><strong>${esc(best.name||catNames[best.category])}</strong><small>${esc(catNames[best.category])}</small></div><div class="best-metrics"><b>${fmt(best.distanceKm)}</b><span>≈ ${fmtTime(best.durationSec)}</span></div><button onclick="window.routeToItem('${best.id}')">Directions</button></div>`;routeToItem(best.id,best)}
-document.getElementById('bestBtn').onclick=findBestShade;
+
+document.getElementById('bestBtn').onclick=async()=>{
+  if(!userLocation){await locateOnce();if(!userLocation)return}
+  const ranked=allItems.map(x=>({...x,d:distanceKm(userLocation.lat,userLocation.lon,x.lat,x.lon)})).sort((a,b)=>(a.d-(a.hasCover?0.06:0))-(b.d-(b.hasCover?0.06:0)));
+  if(!ranked.length){toast('Scan an area or add a community spot first.');return}
+  routeToItem(ranked[0].id);
+};
+
 document.getElementById('closeRoute').onclick=clearRoute;
-document.getElementById('aboutBtn').onclick=()=>els.modal.classList.remove('hidden');document.getElementById('closeModal').onclick=()=>els.modal.classList.add('hidden');els.modal.addEventListener('click',e=>{if(e.target===els.modal)els.modal.classList.add('hidden')});
-(function initTheme(){const KEY='shade_commons_theme';const root=document.documentElement;const btn=document.getElementById('themeToggleBtn');const meta=document.querySelector('meta[name="theme-color"]');function apply(mode){const next=mode==='dark'?'dark':'light';root.dataset.theme=next;localStorage.setItem(KEY,next);if(meta)meta.setAttribute('content',next==='dark'?'#111A19':'#F4F7F8');if(btn){btn.textContent=next==='dark'?'☀':'☾';btn.title=next==='dark'?'Switch to Light theme':'Switch to Dark theme'}drawUser()}apply(localStorage.getItem(KEY)||'light');btn?.addEventListener('click',()=>{apply(root.dataset.theme==='dark'?'light':'dark')})})();
+document.getElementById('aboutBtn').onclick=()=>els.modal.classList.remove('hidden');
+document.getElementById('closeModal').onclick=()=>els.modal.classList.add('hidden');
+els.modal.addEventListener('click',e=>{if(e.target===els.modal)els.modal.classList.add('hidden')});
+
+(function initTheme(){
+  const KEY='shade_commons_theme';
+  const root=document.documentElement;
+  const btn=document.getElementById('themeToggleBtn');
+  const meta=document.querySelector('meta[name="theme-color"]');
+  function apply(mode){
+    const next=mode==='light'?'light':'dark';
+    root.dataset.theme=next;
+    localStorage.setItem(KEY,next);
+    if(meta)meta.setAttribute('content',next==='light'?'#F4F7F8':'#021420');
+    if(btn){btn.textContent=next==='light'?'☾':'☀';btn.title=next==='light'?'Switch to Dark theme':'Switch to Light theme'}
+    drawUser();
+  }
+  apply(localStorage.getItem(KEY)||'dark');
+  btn?.addEventListener('click',()=>apply(root.dataset.theme==='dark'?'light':'dark'));
+})();
+
+renderCommunityList();
+mergeItems(loadCommunitySpots());
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){navigator.serviceWorker.register('/sw.js').catch(()=>{})}
