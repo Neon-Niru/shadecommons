@@ -13,7 +13,7 @@ const cache=new Map(), recent=new Map(), CACHE_TTL=300000;
 
 const VALHALLA=[process.env.VALHALLA_URL,'https://valhalla1.openstreetmap.de/route','https://valhalla.openstreetmap.de/route'].filter(Boolean);
 const SUPABASE_URL=(process.env.SUPABASE_URL||'').replace(/\/$/,'');
-const SUPABASE_KEY=process.env.SUPABASE_SERVICE_KEY||process.env.SUPABASE_ANON_KEY||'';
+const SUPABASE_KEY=process.env.SUPABASE_ANON_KEY||process.env.SUPABASE_SECRET_KEY||'';
 
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8'};
 function send(res,status,body,type='application/json'){res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type'});if(Buffer.isBuffer(body))return res.end(body);res.end(typeof body==='string'?body:JSON.stringify(body))}
@@ -24,11 +24,7 @@ function cleanBbox(q){const a=['south','west','north','east'].map(k=>Number(q.ge
 function hasSupabase(){return Boolean(SUPABASE_URL&&SUPABASE_KEY)}
 
 function supabaseHeaders(extra={}){
-  const h={apikey:SUPABASE_KEY,...extra};
-  if(SUPABASE_KEY.startsWith('eyJ')){
-    h.Authorization=`Bearer ${SUPABASE_KEY}`;
-  }
-  return h;
+  return {apikey:SUPABASE_KEY,...extra};
 }
 
 function formatCommunityRow(row){
