@@ -48,7 +48,7 @@ const catColors={
 
 const markerLayer=L.layerGroup().addTo(map);
 const tintLayer=L.layerGroup();
-let markersById=new Map(), allItems=[], userLocation=null, searchTimer=null, scanTimer=null, scanController=null, watchId=null, userMarker=null, accuracyCircle=null, routeLayer=null, routeBusy=false;
+let markersById=new Map(), allItems=[], communitySpots=[], userLocation=null, searchTimer=null, scanTimer=null, scanController=null, watchId=null, userMarker=null, accuracyCircle=null, routeLayer=null, routeBusy=false;
 
 function esc(s){return String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function toast(msg){els.toast.textContent=msg;els.toast.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>els.toast.classList.add('hidden'),3800)}
@@ -65,7 +65,7 @@ function updateTintVisibility(){
   }
 }
 
-function loadCommunitySpots(){
+function readCachedCommunitySpots(){
   try{
     const raw=JSON.parse(localStorage.getItem(LOCAL_SHADE_KEY)||'[]');
     if(!Array.isArray(raw))return[];
@@ -73,67 +73,98 @@ function loadCommunitySpots(){
   }catch{return[]}
 }
 
-function saveCommunitySpots(list){
-  localStorage.setItem(LOCAL_SHADE_KEY,JSON.stringify(list));
+function writeCachedCommunitySpots(list){
+  try{localStorage.setItem(LOCAL_SHADE_KEY,JSON.stringify(list))}catch{}
 }
 
 function renderCommunityList(){
-  const spots=loadCommunitySpots();
+  const spots=communitySpots;
   if(!els.communityList)return;
   if(!spots.length){
-    els.communityList.innerHTML='<div class="community-item"><div><strong>No community spots yet</strong><small>Tap "+ Add spot" to pin real trees or shade here.</small></div></div>';
+    els.communityList.innerHTML='<div class="community-item"><div><strong>No community spots yet</strong><small>Tap "+ Add spot" to share real trees or shade with everyone.</small></div></div>';
     return;
   }
   els.communityList.innerHTML=spots.map(s=>`
     <div class="community-item">
       <div>
         <strong>${esc(s.name)}</strong>
-        <small>${esc(s.coverReason||'Cover noted')} • ${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}</small>
+        <small>${esc(s.coverReason||'Cover noted')} • ${Number(s.lat).toFixed(4)}, ${Number(s.lon).toFixed(4)}</small>
       </div>
       <div class="community-actions">
-        <button class="route-small" onclick="window.focusSpot('${s.id}')">Go</button>
-        <button class="route-small" onclick="window.deleteCommunitySpot('${s.id}')">×</button>
+        <button class="route-small" onclick="window.focusSpot('${esc(s.id)}')">Go</button>
       </div>
     </div>
   `).join('');
 }
 
 window.focusSpot=function(id){
-  const item=allItems.find(x=>x.id===id);
+  const item=allItems.find(x=>x.id===id)||communitySpots.find(x=>x.id===id);
   if(!item)return;
   map.setView([item.lat,item.lon],17);
   markersById.get(id)?.openPopup();
 };
 
-window.deleteCommunitySpot=function(id){
-  const next=loadCommunitySpots().filter(x=>x.id!==id);
-  saveCommunitySpots(next);
-  allItems=allItems.filter(x=>x.id!==id);
-  renderMarkers(allItems);
-  renderCommunityList();
-  toast('Removed community shade spot.');
-};
+async function fetchJSON(url,options={}){
+  const r=await fetch(API_BASE+url,options);
+  let d={};
+  try{d=await r.json()}catch{}
+  if(!r.ok)throw new Error(d.error||`Request failed (${r.status})`);
+  return d;
+}
 
-function addCommunitySpot(){
+async function refreshSharedCommunity(){
+  const cached=readCachedCommunitySpots();
+  if(!communitySpots.length&&cached.length){
+    communitySpots=cached;
+    renderCommunityList();
+  }
+  try{
+    const d=await fetchJSON('/api/community');
+    if(Array.isArray(d.items)){
+      communitySpots=d.items;
+      writeCachedCommunitySpots(d.items);
+      renderCommunityList();
+      mergeItems(d.items);
+    }
+  }catch{
+    communitySpots=cached;
+    renderCommunityList();
+  }
+}
+
+async function addCommunitySpot(){
   const target=userLocation||map.getCenter();
   const lat=Number(target.lat);
   const lon=Number(target.lng??target.lon);
   const name=(prompt('Name this shade spot (e.g., 17-year-old roadside tree):','Local shade spot')||'Local shade spot').trim();
   const coverReason=(prompt('Cover type (e.g., Tree canopy, Covered walkway, Shelter):','Cover noted')||'Cover noted').trim();
-  const item={id:`comm-${Date.now()}`,name:name||'Local shade spot',category:'community',lat,lon,hasCover:true,coverReason:coverReason||'Cover noted',source:'Community'};
-  const updated=[item,...loadCommunitySpots()];
-  saveCommunitySpots(updated);
-  renderCommunityList();
-  mergeItems([item]);
-  map.setView([lat,lon],Math.max(map.getZoom(),16));
-  toast(`Added "${item.name}".`);
+  if(!name)return;
+  setLoading(true,'Saving shared spot…');
+  try{
+    const d=await fetchJSON('/api/community',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name,coverReason,lat,lon})
+    });
+    const saved=d.item||{id:`comm-${Date.now()}`,name,category:'community',lat,lon,hasCover:true,coverReason,source:'Community'};
+    communitySpots=[saved,...communitySpots.filter(x=>x.id!==saved.id)];
+    writeCachedCommunitySpots(communitySpots);
+    renderCommunityList();
+    mergeItems([saved]);
+    map.setView([lat,lon],Math.max(map.getZoom(),16));
+    toast(`Shared "${saved.name}" with everyone.`);
+  }catch(e){
+    toast(e.message||'Could not save shared spot.');
+  }finally{
+    setLoading(false);
+  }
 }
 
 document.getElementById('addLocalBtn')?.addEventListener('click',addCommunitySpot);
 
 function popupHtml(item){
   const status=item.hasCover?'Cover noted':'Mapped candidate (no cover tag)';
-  return `<div style="min-width:200px"><b style="font-size:12px">${esc(item.name||catNames[item.category]||'Shade spot')}</b><div style="font-size:10px;opacity:.82;margin:4px 0">${esc(catNames[item.category]||item.category)} • <strong>${esc(status)}</strong></div><div style="font-size:10px;opacity:.8">${esc(item.coverReason||(item.hasCover?'Cover tagged':'Mapped in OSM'))}</div><button class="route-small" style="margin-top:6px" onclick="window.routeToItem('${item.id}')">↗ Walk here</button></div>`;
+  return `<div style="min-width:200px"><b style="font-size:12px">${esc(item.name||catNames[item.category]||'Shade spot')}</b><div style="font-size:10px;opacity:.82;margin:4px 0">${esc(catNames[item.category]||item.category)} • <strong>${esc(status)}</strong></div><div style="font-size:10px;opacity:.8">${esc(item.coverReason||(item.hasCover?'Cover tagged':'Mapped in OSM'))}</div><button class="route-small" style="margin-top:6px" onclick="window.routeToItem('${esc(item.id)}')">↗ Walk here</button></div>`;
 }
 
 function compactTintRadius(item){
@@ -186,17 +217,9 @@ function mergeItems(items){
   renderMarkers(allItems);
 }
 
-async function fetchJSON(url,options={}){
-  const r=await fetch(API_BASE+url,options);
-  let d={};
-  try{d=await r.json()}catch{}
-  if(!r.ok)throw new Error(d.error||`Request failed (${r.status})`);
-  return d;
-}
-
 async function scan(){
-  mergeItems(loadCommunitySpots());
-  if(!navigator.onLine){toast('Offline: showing saved community shade spots.');return}
+  mergeItems(communitySpots);
+  if(!navigator.onLine){toast('Offline: showing cached shade spots.');return}
   if(scanController)scanController.abort();
   scanController=new AbortController();
   const b=map.getBounds();
@@ -206,8 +229,8 @@ async function scan(){
   try{
     const p=new URLSearchParams({south:b.getSouth(),west:b.getWest(),north:b.getNorth(),east:b.getEast()});
     const d=await fetchJSON('/api/shade?'+p,{signal:scanController.signal});
-    mergeItems([...loadCommunitySpots(),...(d.items||[])]);
-    toast(`Loaded ${(d.items?.length||0)+loadCommunitySpots().length} shade spots.`);
+    mergeItems(d.items||[]);
+    toast(`Loaded ${(d.items?.length||0)} shade spots.`);
   }catch(e){if(e.name!=='AbortError')toast(e.message)}
   finally{setLoading(false)}
 }
@@ -258,7 +281,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('.search-wrap'))els.s
 
 function drawUser(){
   if(!userLocation)return;
-  const fill=document.documentElement.dataset.theme==='light'?'#173F50':'#38A6C8';
+  const fill=document.documentElement.dataset.theme==='light'?'#1F3A47':'#8AB2C4';
   if(!userMarker)userMarker=L.circleMarker([userLocation.lat,userLocation.lon],{radius:8,color:'#FFFFFF',fillColor:fill,fillOpacity:.95,weight:2.5}).addTo(map);
   else{userMarker.setLatLng([userLocation.lat,userLocation.lon]);userMarker.setStyle({fillColor:fill})}
   if(!accuracyCircle)accuracyCircle=L.circle([userLocation.lat,userLocation.lon],{radius:60,color:fill,fillColor:fill,fillOpacity:.1,weight:1}).addTo(map);
@@ -306,7 +329,7 @@ function decodePolyline(str,precision=6){let index=0,lat=0,lng=0,out=[];while(in
 function clearRoute(){if(routeLayer){map.removeLayer(routeLayer);routeLayer=null}els.routePanel.classList.add('hidden');els.routeSteps.innerHTML=''}
 
 async function routeToItem(id){
-  const item=allItems.find(x=>x.id===id);
+  const item=allItems.find(x=>x.id===id)||communitySpots.find(x=>x.id===id);
   if(!item)return;
   if(!userLocation){await locateOnce();if(!userLocation)return}
   if(routeBusy)return;
@@ -319,7 +342,7 @@ async function routeToItem(id){
   try{
     const d=await fetchJSON('/api/route',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({from:userLocation,to:{lat:item.lat,lon:item.lon}})});
     if(routeLayer)map.removeLayer(routeLayer);
-    routeLayer=L.polyline(decodePolyline(d.shape,6),{color:'#36B6A4',weight:5,opacity:.92}).addTo(map);
+    routeLayer=L.polyline(decodePolyline(d.shape,6),{color:'#2B5948',weight:5,opacity:.92}).addTo(map);
     map.fitBounds(routeLayer.getBounds(),{padding:[50,50]});
     els.routeMeta.textContent=`${fmt(d.distanceKm)} • ~${fmtTime(d.durationSec)}`;
     els.routeSteps.innerHTML=(d.steps||[]).map(s=>`<div class="route-step">${esc(s)}</div>`).join('');
@@ -349,7 +372,7 @@ els.modal.addEventListener('click',e=>{if(e.target===els.modal)els.modal.classLi
     const next=mode==='light'?'light':'dark';
     root.dataset.theme=next;
     localStorage.setItem(KEY,next);
-    if(meta)meta.setAttribute('content',next==='light'?'#F4F7F8':'#021420');
+    if(meta)meta.setAttribute('content',next==='light'?'#DCE3E7':'#10181E');
     if(btn){btn.textContent=next==='light'?'☾':'☀';btn.title=next==='light'?'Switch to Dark theme':'Switch to Light theme'}
     drawUser();
   }
@@ -357,6 +380,5 @@ els.modal.addEventListener('click',e=>{if(e.target===els.modal)els.modal.classLi
   btn?.addEventListener('click',()=>apply(root.dataset.theme==='dark'?'light':'dark'));
 })();
 
-renderCommunityList();
-mergeItems(loadCommunitySpots());
+refreshSharedCommunity();
 if('serviceWorker' in navigator && location.protocol.startsWith('http')){navigator.serviceWorker.register('/sw.js').catch(()=>{})}
