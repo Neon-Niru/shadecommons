@@ -1,0 +1,12 @@
+{
+  "appId": "org.shadecommons.india",
+  "appName": "Shade Commons",
+  "webDir": "public",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}
