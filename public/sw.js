@@ -1,4 +1,4 @@
-const CACHE = 'shade-commons-v2';
+const CACHE = 'shade-commons-v3';
 const ASSETS = ['/', '/index.html', '/styles.css', '/app.js', '/config.js', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
