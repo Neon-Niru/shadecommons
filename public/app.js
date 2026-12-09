@@ -5,7 +5,6 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/
   attribution: 'Tiles &copy; Esri &mdash; OpenStreetMap contributors'
 }).addTo(map);
 
-// Real distance scale bar (metric)
 L.control.scale({
   position: 'bottomleft',
   metric: true,
@@ -330,24 +329,13 @@ async function submitCommunitySpot({ name, coverReason }) {
   return data.item;
 }
 
-function setThemeMode(mode) {
-  const cleanMode = mode === 'dark' ? 'dark' : 'light';
-  document.documentElement.dataset.theme = cleanMode;
-  document.body.dataset.theme = cleanMode;
-  document.documentElement.classList.toggle('dark-theme', cleanMode === 'dark');
-  document.body.classList.toggle('dark-theme', cleanMode === 'dark');
-  try {
-    localStorage.setItem('shade_theme', cleanMode);
-  } catch (_) {}
-}
-
-function applySavedTheme() {
-  let saved = 'light';
-  try {
-    const stored = localStorage.getItem('shade_theme');
-    if (stored === 'dark' || stored === 'light') saved = stored;
-  } catch (_) {}
-  setThemeMode(saved);
+function removeThemeToggleButton() {
+  const btn =
+    document.getElementById('themeToggle') ||
+    document.getElementById('themeBtn') ||
+    document.querySelector('[data-theme-toggle]') ||
+    document.querySelector('header button');
+  if (btn) btn.remove();
 }
 
 function findButtonByText(labelSubstring) {
@@ -366,20 +354,9 @@ function attachOnce(el, handler) {
 }
 
 function bindUiControls() {
+  removeThemeToggleButton();
   const byId = (id) => document.getElementById(id);
 
-  // Theme toggle button
-  const themeBtn =
-    byId('themeToggle') ||
-    byId('themeBtn') ||
-    document.querySelector('[data-theme-toggle]') ||
-    document.querySelector('header button');
-  attachOnce(themeBtn, () => {
-    const current = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-    setThemeMode(current === 'dark' ? 'light' : 'dark');
-  });
-
-  // 1. Use my location
   const locBtn = byId('useLocationBtn') || byId('locateBtn') || findButtonByText('use my location');
   attachOnce(locBtn, () => {
     if (!navigator.geolocation) {
@@ -401,7 +378,6 @@ function bindUiControls() {
     );
   });
 
-  // 2. Track my movement
   const trackBtn = byId('trackBtn') || byId('trackMovementBtn') || findButtonByText('track my movement');
   attachOnce(trackBtn, () => {
     if (!navigator.geolocation) return;
@@ -425,21 +401,18 @@ function bindUiControls() {
     trackBtn.setAttribute('aria-pressed', 'true');
   });
 
-  // 3. Scan current area
   const scanBtn = byId('scanAreaBtn') || byId('scanBtn') || findButtonByText('scan current area');
   attachOnce(scanBtn, () => {
     renderCommunityWithin500m();
     scanCurrentArea().catch((err) => console.error('Scan failed:', err));
   });
 
-  // 4. Find best shade
   const bestBtn = byId('bestShadeBtn') || byId('findBestShadeBtn') || findButtonByText('find best shade');
   attachOnce(bestBtn, async () => {
     const items = await scanCurrentArea().catch(() => []);
     highlightBestShade(items);
   });
 
-  // + Add spot
   const addSpotBtn = byId('addSpotBtn') || byId('openAddSpotBtn') || findButtonByText('add spot');
   attachOnce(addSpotBtn, () => {
     const formEl = byId('addSpotForm') || byId('communityForm') || document.querySelector('[data-add-spot-form]');
@@ -464,11 +437,9 @@ window.ShadeCommonsApp = {
   renderCommunityWithin500m,
   scanCurrentArea,
   highlightBestShade,
-  submitCommunitySpot,
-  setThemeMode
+  submitCommunitySpot
 };
 
-applySavedTheme();
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', bindUiControls);
 } else {
