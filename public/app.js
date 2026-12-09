@@ -19,6 +19,7 @@ function syncBaseLayers(){
     if(map.hasLayer(esriLabels))map.removeLayer(esriLabels);
     if(!map.hasLayer(osmStreet))osmStreet.addTo(map);
   }
+  updateTintVisibility();
 }
 syncBaseLayers();
 
@@ -50,17 +51,19 @@ const catNames={
 };
 
 const catColors={
-  community:'#36B6A4',
+  community:'#2CC48A',
   tree:'#3F9B62',
-  park:'#398FC2',
-  garden:'#398FC2',
+  park:'#38A169',
+  garden:'#48BB78',
   green_area:'#1F6B4A',
   shelter:'#D9A62E',
   bus_shelter:'#D87542',
   covered_walkway:'#8177D8'
 };
 
-let markers=new Map(), glows=new Map(), allItems=[], userLocation=null, searchTimer=null, scanTimer=null, scanController=null, watchId=null, userMarker=null, accuracyCircle=null, routeLayer=null, routeBusy=false;
+const markerLayer=L.layerGroup().addTo(map);
+const tintLayer=L.layerGroup();
+let markersById=new Map(), allItems=[], userLocation=null, searchTimer=null, scanTimer=null, scanController=null, watchId=null, userMarker=null, accuracyCircle=null, routeLayer=null, routeBusy=false;
 
 function esc(s){return String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
 function toast(msg){els.toast.textContent=msg;els.toast.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>els.toast.classList.add('hidden'),3800)}
@@ -68,6 +71,14 @@ function setLoading(v,text='Scanning shade spots…'){els.loading.classList.togg
 function distanceKm(a,b,c,d){const R=6371,p=Math.PI/180,x=(c-a)*p,y=(d-b)*p,q=Math.sin(x/2)**2+Math.cos(a*p)*Math.cos(c*p)*Math.sin(y/2)**2;return R*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q))}
 function fmt(km){return km<1?`${Math.round(km*1000)} m`:`${km.toFixed(1)} km`}
 function fmtTime(sec){const m=Math.max(1,Math.round(sec/60));return m<60?`${m} min`:`${Math.floor(m/60)}h ${m%60}m`}
+
+function updateTintVisibility(){
+  if(map.getZoom()>=14){
+    if(!map.hasLayer(tintLayer))tintLayer.addTo(map);
+  }else if(map.hasLayer(tintLayer)){
+    map.removeLayer(tintLayer);
+  }
+}
 
 function loadCommunitySpots(){
   try{
@@ -106,7 +117,7 @@ window.focusSpot=function(id){
   const item=allItems.find(x=>x.id===id);
   if(!item)return;
   map.setView([item.lat,item.lon],17);
-  markers.get(id)?.openPopup();
+  markersById.get(id)?.openPopup();
 };
 
 window.deleteCommunitySpot=function(id){
@@ -135,34 +146,52 @@ function addCommunitySpot(){
 
 document.getElementById('addLocalBtn')?.addEventListener('click',addCommunitySpot);
 
-function markerIcon(item){
-  const color=catColors[item.category]||'#3F9B62';
-  const border=item.hasCover?'2px solid #FFFFFF':'2px dashed #FFFFFF';
-  return L.divIcon({
-    className:'shade-pin',
-    html:`<span style="display:block;width:12px;height:12px;border-radius:50%;background:${color};border:${border};box-shadow:0 0 10px ${color}"></span>`,
-    iconSize:[16,16],
-    iconAnchor:[8,8]
-  });
-}
-
 function popupHtml(item){
   const status=item.hasCover?'Cover noted':'Mapped candidate (no cover tag)';
   return `<div style="min-width:200px"><b style="font-size:12px">${esc(item.name||catNames[item.category]||'Shade spot')}</b><div style="font-size:10px;opacity:.82;margin:4px 0">${esc(catNames[item.category]||item.category)} • <strong>${esc(status)}</strong></div><div style="font-size:10px;opacity:.8">${esc(item.coverReason||(item.hasCover?'Cover tagged':'Mapped in OSM'))}</div><button class="route-small" style="margin-top:6px" onclick="window.routeToItem('${item.id}')">↗ Walk here</button></div>`;
 }
 
+function compactTintRadius(item){
+  if(item.category==='green_area')return 28;
+  if(item.category==='park'||item.category==='garden')return 22;
+  if(item.category==='community'||item.category==='tree')return 9;
+  return 7;
+}
+
 function renderMarkers(items){
-  for(const m of markers.values())map.removeLayer(m);
-  for(const g of glows.values())map.removeLayer(g);
-  markers.clear();
-  glows.clear();
+  markerLayer.clearLayers();
+  tintLayer.clearLayers();
+  markersById.clear();
+
   for(const item of items){
     const color=catColors[item.category]||'#3F9B62';
-    const glow=L.circle([item.lat,item.lon],{radius:item.category==='park'||item.category==='green_area'?65:26,color:color,weight:0,fillColor:color,fillOpacity:item.hasCover?0.24:0.12,interactive:false}).addTo(map);
-    const m=L.marker([item.lat,item.lon],{icon:markerIcon(item)}).bindPopup(popupHtml(item)).addTo(map);
-    glows.set(item.id,glow);
-    markers.set(item.id,m);
+    const isGreenTint=item.category==='community'||item.category==='tree'||item.category==='park'||item.category==='garden'||item.category==='green_area';
+    const tintColor=isGreenTint?'#2F9E5B':color;
+
+    const tint=L.circle([item.lat,item.lon],{
+      radius:compactTintRadius(item),
+      color:tintColor,
+      weight:1,
+      opacity:item.hasCover?0.42:0.22,
+      fillColor:tintColor,
+      fillOpacity:item.hasCover?0.16:0.08,
+      interactive:false
+    });
+    tintLayer.addLayer(tint);
+
+    const core=L.circleMarker([item.lat,item.lon],{
+      radius:6,
+      color:'#FFFFFF',
+      weight:1.8,
+      dashArray:item.hasCover?null:'3 2',
+      fillColor:color,
+      fillOpacity:0.95
+    });
+    core.bindPopup(popupHtml(item));
+    markerLayer.addLayer(core);
+    markersById.set(item.id,core);
   }
+  updateTintVisibility();
 }
 
 function mergeItems(items){
